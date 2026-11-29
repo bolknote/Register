@@ -14,6 +14,7 @@ use Register\Ai\AiException;
 use Register\Ai\AiImageInput;
 use Register\Ai\AiSettings;
 use Register\Ai\ImageAltPolicy;
+use Register\Ai\InvalidProofreadingResult;
 use Register\Comment\CommentRepository;
 use Register\Content\Admin\ContentRevisionService;
 use Register\Content\ContentChangeDispatcher;
@@ -405,6 +406,8 @@ final readonly class PostInplaceController implements ControllerInterface
                 mb_substr($title !== '' ? $title : $storedTitle, 0, 500),
                 $text,
             );
+        } catch (InvalidProofreadingResult) {
+            return $this->error($request, 'Invalid AI proofreading result', Response::HTTP_BAD_GATEWAY);
         } catch (AiException) {
             return $this->error($request, 'AI request failed', Response::HTTP_BAD_GATEWAY);
         }

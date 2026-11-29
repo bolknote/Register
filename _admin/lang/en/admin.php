@@ -541,6 +541,7 @@ return [
     'AI working'                           => 'AI is processing the text…',
     'AI changes applied'                   => 'AI changes applied.',
     'AI request failed'                    => 'Unable to get a response from AI.',
+    'Invalid AI proofreading result'       => 'AI returned an invalid correction. Try proofreading again.',
     'AI network error'                     => 'Unable to get a response from the site. Your text is unchanged; retry the AI request.',
     'AI timeout'                           => 'AI did not respond in time. Your text is unchanged; retry the AI request.',
     'AI result unchanged'                  => 'AI did not change the text.',

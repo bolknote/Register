@@ -9,6 +9,6 @@ declare(strict_types = 1);
 
 namespace Register\Ai;
 
-final class AiException extends \RuntimeException
+class AiException extends \RuntimeException
 {
 }

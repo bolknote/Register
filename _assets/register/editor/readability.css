@@ -6,8 +6,10 @@
     position: relative;
 }
 
-.post-card.is-editing:has(> .post-editor-readability:not([hidden])) > .post-inplace-tools {
-    top: calc(var(--readability-sticky-top) + var(--readability-badge-height) + var(--readability-tools-gap));
+@media (min-width: 761px) {
+    .post-card.is-editing:has(> .post-editor-readability:not([hidden])) > .post-inplace-tools {
+        top: calc(var(--readability-sticky-top) + var(--readability-badge-height) + var(--readability-tools-gap));
+    }
 }
 
 .post-editor-readability {

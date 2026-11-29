@@ -45,7 +45,9 @@ export async function runSavingFeedbackRegressions(browser, origin) {
                 const initial = await requests.next();
                 const firstData = await formData(initial);
                 await page.waitForFunction(() => document.querySelector('[data-post-save-state="saving"]'));
-                assert.equal(await tools.locator('.post-save-label').count(), 0, 'Saving uses an icon without a visible caption');
+                const label = tools.locator('.post-save-label');
+                assert.equal(await label.isVisible(), width === 390);
+                assert.equal(await label.textContent(), 'Saving…');
                 assert.equal(await tools.locator('.post-save-spinner').isVisible(), true);
                 assert.equal(await card.locator('.post-edit-save').isVisible(), false, 'Saving replaces the tools instead of dimming their icons');
                 assert.equal(await card.evaluate(card => card.inert), true);
@@ -62,6 +64,11 @@ export async function runSavingFeedbackRegressions(browser, origin) {
                 const indicator = await tools.locator('.post-save-feedback').boundingBox();
                 assert.ok(indicator.x >= 0 && indicator.x + indicator.width <= width, 'The progress caption fits on screen');
                 assert.ok(indicator.y >= 0 && indicator.y + indicator.height <= 800, 'The complete progress indicator stays visible while scrolling');
+                if (width === 390) {
+                    assert.equal(indicator.height, 26);
+                    assert.ok(Math.abs(indicator.x + indicator.width - before.x - before.width + 3) <= 1,
+                        'Progress occupies the same corner as the save button');
+                }
                 await page.keyboard.press('Control+s');
                 assert.equal(requests.count, 0, 'A repeated save shortcut cannot submit again during saving');
                 let success = initial;
@@ -80,7 +87,8 @@ export async function runSavingFeedbackRegressions(browser, origin) {
                 }
                 await success.fulfill({json: saved(data, creating)});
                 await page.waitForFunction(() => document.querySelector('[data-post-save-state="saved"]'));
-                assert.equal(await tools.locator('.post-save-label').count(), 0, 'Success uses the animated green check');
+                assert.equal(await label.isVisible(), width === 390);
+                assert.equal(await label.textContent(), 'Saved');
                 assert.equal(await tools.locator('.post-save-spinner').isVisible(), false);
                 assert.equal(await tools.locator('.post-save-check').isVisible(), true);
                 const savedCard = page.locator(`.post-card[data-post-id="${creating ? 10 : 9}"]`);

@@ -440,6 +440,60 @@ final class PostInplaceCest
         $I->assertContains('Inplace tag', $tags);
     }
 
+    public function proofreadsSelectedTextAndRejectsAnEchoOfThePrompt(\IntegrationTester $I): void
+    {
+        $db = $I->grabService(DbLayer::class);
+        $id = $this->insertPost($db, 'walk-notes', $this->userId($db, 'author'));
+        $I->setConfigValue(AiSettings::PROVIDER_CONFIG_KEY, AiSettings::PROVIDER_GEMINI);
+        $I->setConfigValue(AiSettings::API_KEY_CONFIG_KEY, 'fixture-key');
+
+        $title = 'Заметки о прогулке';
+        $source = 'Я читтаю карту.';
+        $responses = [
+            "---\n\n**Title:**  \n$title\n\n**Source:**  \nТы читаешь карту.\n\n**End Source:**",
+            '{"text":"Я читаю карту."}',
+        ];
+        $originalClient = $I->grabService(AiClient::class);
+        $I->replaceService(AiClient::class, new AiClient(
+            $I->grabService(HttpClient::class),
+            $I->grabService(AiSettings::class),
+            $I->grabService('ai_token_cache'),
+            static function () use (&$responses): HttpResponse {
+                return new HttpResponse(statusCode: 200, content: json_encode([
+                    'candidates' => [['content' => ['parts' => [['text' => array_shift($responses)]]]]],
+                ], JSON_THROW_ON_ERROR));
+            },
+        ), [PostInplaceController::class]);
+        try {
+            $I->login('author', 'author');
+            $I->setConfigValue('REGISTER_LANGUAGE', 'Russian');
+            $I->amOnPage('https://localhost/walk-notes');
+            $data = [
+                'inplace_action' => 'ai',
+                'inplace_token' => $I->grabAttributeFrom('.post-card[data-post-id="' . $id . '"] input[name="inplace_token"]', 'value'),
+                'ai_action' => 'proofread',
+                'title' => $title,
+                'text' => $source,
+            ];
+            $url = 'https://localhost/_inplace/post/' . $id;
+            $I->sendAjaxPostRequest($url, $data);
+            $I->seeResponseCodeIs(Response::HTTP_BAD_GATEWAY);
+            $json = $I->grabJson();
+            $I->assertIsArray($json);
+            $I->assertFalse($json['success']);
+            $I->assertArrayNotHasKey('result', $json);
+            $I->assertSame('ИИ вернул некорректную правку. Повторите проверку орфографии.', $json['message']);
+
+            $I->sendAjaxPostRequest($url, $data);
+            $I->seeResponseCodeIs(Response::HTTP_OK);
+            $retry = $I->grabJson();
+            $I->assertIsArray($retry);
+            $I->assertSame('Я читаю карту.', $retry['result']);
+        } finally {
+            $I->replaceService(AiClient::class, $originalClient, [PostInplaceController::class]);
+        }
+    }
+
     public function exposesAutomaticImageAltOnlyWhenACompatibleAiIsConfigured(\IntegrationTester $I): void
     {
         /** @var DbLayer $dbLayer */

@@ -116,8 +116,8 @@ export async function runContextMenuRegressions(browser, origin) {
             const tools = page.getByRole('button', {name: 'Editor tools', exact: true, includeHidden: true});
             assert.equal(await tools.isVisible(), false);
             await page.getByRole('button', {name: 'Edit', exact: true}).click();
-            assert.equal(await tools.isVisible(), touch,
-                `${width}px: the extra menu control is for touch input, not mouse input or narrow windows`);
+            assert.equal(await tools.isVisible(), touch || width <= 760,
+                `${width}px: the menu is reachable on touch devices and in the compact layout`);
             const body = page.locator('.post-card.is-editing [data-post-inplace-body]');
             await body.click();
             await body.press('End');
@@ -134,6 +134,8 @@ export async function runContextMenuRegressions(browser, origin) {
             await assertHeaderLayout(menu);
             await assertCompactInsertItems(menu, touch);
             await assertUtilityItems(menu, touch, platform);
+            assert.equal(await menu.getByRole('menuitem', {name: 'Отменить изменения'}).isVisible(), width <= 760);
+            assert.equal(await menu.locator('[data-context-action="save-draft"]').isVisible(), false);
             assert.equal(await tools.getAttribute('aria-expanded'), 'true');
             const initial = await menu.evaluate(element => {
                 const rect = element.getBoundingClientRect();
@@ -168,7 +170,7 @@ export async function runContextMenuRegressions(browser, origin) {
             await assertHeaderLayout(menu);
             await assertUtilityItems(menu, touch, platform);
             await page.setViewportSize({width, height: 320});
-            assert.equal(await tools.isVisible(), touch, 'Resizing does not change the input-based control visibility');
+            assert.equal(await tools.isVisible(), touch || width <= 760);
             await menu.waitFor();
             await page.waitForFunction(() => {
                 const rect = document.querySelector('.post-editor-context-menu')?.getBoundingClientRect();
@@ -208,7 +210,7 @@ export async function runContextMenuRegressions(browser, origin) {
             assert.equal(await menu.count(), 0);
             assert.deepEqual(errors, []);
         } finally { await context.close(); }
-        console.log(`context menu: ${touch ? 'touch toolbar' : 'mouse/keyboard without toolbar'} at ${width}px preserves selection and survives resize`);
+        console.log(`context menu: ${touch ? 'touch' : 'mouse/keyboard'} at ${width}px preserves selection and survives resize`);
     }
 }
 

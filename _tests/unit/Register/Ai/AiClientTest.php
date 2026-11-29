@@ -14,6 +14,7 @@ use Register\Ai\AiClient;
 use Register\Ai\AiException;
 use Register\Ai\AiImageInput;
 use Register\Ai\AiSettings;
+use Register\Ai\InvalidProofreadingResult;
 use Register\Core\Config\DynamicConfigProvider;
 use Register\Core\HttpClient\HttpClient;
 use Register\Core\HttpClient\HttpResponse;
@@ -250,9 +251,75 @@ final class AiClientTest extends TestCase
         $this->expectException(AiException::class);
         $normalizeResult->invoke(
             $client,
-            AiClient::ACTION_PROOFREAD,
+            AiClient::ACTION_IMPROVE,
             '<p>Текст.</p><|broken-provider-token|>',
         );
+    }
+
+    /** @dataProvider proofreadingResponses */
+    public function testProofreadingUsesOnlyThePassageAndValidatesTheProviderReply(
+        string $source,
+        string $reply,
+        ?string $expected,
+    ): void {
+        $title = 'A title outside the selection';
+        $client = new AiClient(
+            new HttpClient(),
+            $this->settings([
+                AiSettings::PROVIDER_CONFIG_KEY => AiSettings::PROVIDER_OPENROUTER,
+                AiSettings::API_KEY_CONFIG_KEY => 'fixture',
+                AiSettings::MODEL_CONFIG_KEY => '',
+            ]),
+            new ArrayAdapter(),
+            static function (
+                string $_method,
+                string $_url,
+                array $_headers,
+                ?string $body,
+            ) use ($title, $source, $reply): HttpResponse {
+                $request = json_decode((string)$body, true, flags: JSON_THROW_ON_ERROR);
+                $prompt = (string)$request['messages'][0]['content'];
+                self::assertStringNotContainsString($title, $prompt);
+                $passage = json_encode($source, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+                self::assertStringEndsWith($passage, $prompt);
+                return new HttpResponse(statusCode: 200, content: json_encode([
+                    'choices' => [['message' => ['content' => $reply]]],
+                ], JSON_THROW_ON_ERROR));
+            },
+        );
+        if ($expected === null) {
+            $this->expectException(InvalidProofreadingResult::class);
+        }
+
+        self::assertSame($expected, $client->generate(AiClient::ACTION_PROOFREAD, $title, $source));
+    }
+
+    /** @return iterable<string, array{string, string, ?string}> */
+    public static function proofreadingResponses(): iterable
+    {
+        $source = 'Я читтаю карту.';
+        $corrected = 'Я читаю карту.';
+        $valid = json_encode(['text' => $corrected], JSON_THROW_ON_ERROR);
+        $echo = "---\n\n**Title:** Путешествие\n**Source:** Ты читаешь карту.\n**End Source:**";
+        yield 'plain echoed prompt' => [$source, $echo, null];
+        yield 'echo inside the text field' => [$source, json_encode(['text' => $echo], JSON_THROW_ON_ERROR), null];
+        yield 'unexpected title field' => [$source, '{"text":"example","title":"extra"}', null];
+        yield 'truncated response' => [$source, '{"text":"incomplete', null];
+        yield 'missing correction' => [$source, '{"text":" "}', null];
+        yield 'single correction' => [$source, $valid, $corrected];
+        $fence = '```';
+        yield 'fenced JSON' => [$source, "{$fence}json\n$valid\n$fence", $corrected];
+        yield 'reasoning before JSON' => [$source, "<think>Checking.</think>\n$valid", $corrected];
+        yield 'protocol token inside passage' => [$source, '{"text":"Text.<|broken-provider-token|>"}', null];
+        yield 'reasoning inside passage' => [$source, '{"text":"<think>Checking</think>Text."}', null];
+        yield 'document inside passage' => [$source, '{"text":"<html><body>Text.</body></html>"}', null];
+        $fencedText = json_encode(['text' => "$fence\n$corrected\n$fence"], JSON_THROW_ON_ERROR);
+        yield 'fence inside passage' => [$source, $fencedText, null];
+        $authored = "---\n**Title:** Мой пример\n**Source:** " . $source . "\n**End Source:**";
+        $edited = str_replace($source, $corrected, $authored);
+        yield 'author wrote the headings' => [$authored, json_encode(['text' => $edited], JSON_THROW_ON_ERROR), $edited];
+        $code = "$fence\n<|message|><think>Example</think>\n$fence\n";
+        yield 'unchanged technical passage' => [$code, json_encode(['text' => $code], JSON_THROW_ON_ERROR), $code];
     }
 
     public function testProofreadingHidesAndRestoresUrls(): void
@@ -288,13 +355,13 @@ final class AiClientTest extends TestCase
                 );
                 self::assertCount(4, $tokens[0]);
 
+                $edited = '<p>Ссылка на <a href="' . $tokens[0][0] . '">' . $tokens[0][1]
+                    . '</a>.</p><img src="' . $tokens[0][2] . '" srcset="' . $tokens[0][3] . '">';
                 return new HttpResponse(
                     statusCode: 200,
                     content: json_encode([
                         'choices' => [[
-                            'message' => ['content' => '<p>Ссылка на <a href="' . $tokens[0][0] . '">'
-                                . $tokens[0][1] . '</a>.</p><img src="' . $tokens[0][2]
-                                . '" srcset="' . $tokens[0][3] . '">'],
+                            'message' => ['content' => json_encode(['text' => $edited], JSON_THROW_ON_ERROR)],
                         ]],
                     ], JSON_THROW_ON_ERROR),
                 );
@@ -332,7 +399,7 @@ final class AiClientTest extends TestCase
                 array $_options,
             ): HttpResponse => new HttpResponse(
                 statusCode: 200,
-                content: '{"choices":[{"message":{"content":"<p>Исправленный текст без ссылки.</p>"}}]}',
+                content: '{"choices":[{"message":{"content":"{\"text\":\"<p>Исправленный текст без ссылки.</p>\"}"}}]}',
             ),
         );
 
@@ -378,7 +445,7 @@ final class AiClientTest extends TestCase
                     statusCode: 200,
                     content: json_encode([
                         'choices' => [[
-                            'message' => ['content' => '<img src="' . $token[0] . '">'],
+                            'message' => ['content' => json_encode(['text' => '<img src="' . $token[0] . '">'], JSON_THROW_ON_ERROR)],
                         ]],
                     ], JSON_THROW_ON_ERROR),
                 );
@@ -500,13 +567,13 @@ final class AiClientTest extends TestCase
 
                 return new HttpResponse(
                     statusCode: 200,
-                    content: '{"choices":[{"message":{"content":"Исправленный текст"}}]}',
+                    content: '{"choices":[{"message":{"content":"{\"text\":\"Текст с ошибкой.\"}"}}]}',
                 );
             },
         );
 
         self::assertSame(
-            'Исправленный текст',
+            'Текст с ошибкой.',
             $client->generate(AiClient::ACTION_PROOFREAD, 'Заголовок', 'Текст с ашибкой.'),
         );
         self::assertCount(1, $calls);

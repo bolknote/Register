@@ -61,26 +61,25 @@ export async function runOperationFeedbackRegressions(browser, origin) {
             await requests.installed;
             await mobile.goto(origin + '/recovery.html?draft-tools=1');
             await mobile.getByRole('button', {name: 'New post', exact: true}).click();
-            const draft = await mobile.locator('.is-editing .post-edit-draft').boundingBox();
-            const save = await mobile.locator('.is-editing .post-edit-save').boundingBox();
-            const cancel = await mobile.locator('.is-editing .post-edit-cancel').boundingBox();
-            const body = await mobile.locator('.is-editing [data-post-inplace-body]').boundingBox();
-            const distance = (a, b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2,
-                a.y + a.height / 2 - b.y - b.height / 2);
-            assert.ok(draft.y + draft.height <= save.y, 'The mobile draft button sits above publishing');
-            assert.ok(Math.abs(distance(draft, save) - distance(save, cancel)) < 1, 'Draft and cancel are equally far from publishing');
-            assert.ok(draft.x >= 0 && cancel.x + cancel.width <= width, 'The tools stay within the viewport');
-            assert.ok(save.width >= 44 && cancel.width >= 44, 'Touch targets do not shrink on narrow phones');
-            assert.ok(body.y >= cancel.y + cancel.height, 'The tools cannot cover authored text');
+            const card = mobile.locator('.is-editing');
+            assert.equal(await card.locator('.post-edit-save').innerText(), 'Publish');
+            assert.equal(await card.locator('.post-edit-draft').isVisible(), false);
+            assert.equal(await card.locator('.post-edit-cancel').isVisible(), false);
             await mobile.locator('.is-editing [data-post-inplace-body]').fill('Some text.');
             await mobile.locator('.is-editing .post-edit-menu').click();
             await mobile.locator('[data-context-ai-action="proofread"]').click();
             const request = await requests.next();
             const indicator = await mobile.locator('.post-ai-feedback').boundingBox();
             const menu = await mobile.locator('.is-editing .post-edit-menu').boundingBox();
-            assert.ok(indicator.y + indicator.height <= menu.y, 'AI feedback cannot cover the editor tools');
+            assert.ok(indicator.x >= menu.x + menu.width, 'AI feedback appears beside the tools button');
             await request.fulfill({json: {success: true, action: 'ai', ai_action: 'proofread', result: 'Some text.'}});
             await mobile.locator('.post-ai-feedback').waitFor({state: 'detached'});
+            await card.locator('[data-post-inplace-title]').fill('Working title');
+            await card.locator('.post-edit-menu').tap();
+            await mobile.getByRole('menuitem', {name: 'Save draft'}).tap();
+            const draft = await requests.next();
+            assert.equal((await formData(draft)).get('publication'), 'draft');
+            await draft.abort();
         } finally { await mobile.close(); }
     }
     console.log(`${browser.browserType().name()}: AI processing/success/clean use icons in both editors; mobile draft tools keep text unobscured`);

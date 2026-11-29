@@ -267,6 +267,16 @@ $config = [
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3" /></svg><kbd>⌘A</kbd>
                 </button>
             </section>
+            <section class="post-editor-context-section post-editor-document-actions">
+                <button type="button" role="menuitem" data-context-action="save-draft" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6M9 16h6"/></svg>
+                    <?php echo $trans('Save post draft'); ?>
+                </button>
+                <button type="button" role="menuitem" data-context-action="discard-changes">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                    <?php echo $trans('Discard edits'); ?>
+                </button>
+            </section>
         </div>
 
         <div class="post-editor-link-panel" hidden>

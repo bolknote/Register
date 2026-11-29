@@ -76,6 +76,85 @@ export async function runToolLayoutRegressions(browser, origin) {
         console.log(`${browser.browserType().name()}: tools stay attached from 320px mobile to a 3840px zoomed-out viewport`);
     } finally { await context.close(); }
     await runToolScrollRegressions(browser, origin);
+    await runMobileEditingActions(browser, origin);
+}
+
+export async function runMobileEditingActions(browser, origin) {
+    const page = await browser.newPage({viewport: {width: 390, height: 800}, hasTouch: true,
+        isMobile: browser.browserType().name() !== 'firefox', reducedMotion: 'reduce'});
+    try {
+        await page.goto(origin + '/readability-layout.html');
+        const card = page.locator('.post-card.is-manageable').first();
+        await card.locator('.post-tools-menu-toggle').click();
+        await card.locator('.post-edit-start').click();
+        const tools = card.locator('.post-inplace-tools');
+        const menu = tools.locator('.post-edit-menu');
+        const save = tools.locator('.post-edit-save');
+        const checkCorners = async bottom => {
+            const left = await menu.boundingBox();
+            const right = await save.boundingBox();
+            assert.ok(Math.abs(right.y + right.height - bottom) <= 5,
+                `Save must follow the visible bottom at ${bottom}, got ${right.y + right.height}`);
+            const viewportWidth = await page.evaluate(() => visualViewport.width);
+            assert.ok(left.x <= 12 && Math.abs(viewportWidth - right.x - right.width) <= 12,
+                `Actions stay in the corners of the ${viewportWidth}px visible area: ${left.x}, ${right.x + right.width}`);
+            assert.ok(Math.abs(left.y - right.y) <= 1);
+            for (const box of [left, right]) assert.ok(box.width >= 44 && box.height >= 44);
+            for (const face of ['.post-edit-menu-face', '.post-edit-save-label']) {
+                assert.equal((await tools.locator(face).boundingBox()).height, 26);
+            }
+        };
+        await checkCorners(800);
+        await card.locator('#responsive-prose').evaluate(p => scrollBy(0, p.getBoundingClientRect().top - 10));
+        await checkCorners(800);
+        // Mobile keyboards can shrink and pan just the visual viewport.
+        await page.evaluate(() => {
+            Object.defineProperties(visualViewport, {
+                height: {configurable: true, value: 360},
+                offsetTop: {configurable: true, value: 36},
+            });
+            visualViewport.dispatchEvent(new Event('resize'));
+        });
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        await checkCorners(396);
+        assert.equal(await page.evaluate(() => Boolean(document.elementFromPoint(195, 379)?.closest('[data-post-inplace-body]'))),
+            true, 'The space between the two actions passes touches through to the article');
+        await page.touchscreen.tap(195, 379);
+        const body = card.locator('[data-post-inplace-body]');
+        assert.equal(await body.evaluate(el => el === document.activeElement && el.contains(getSelection().focusNode)), true);
+        await page.keyboard.insertText('Правка');
+        assert.equal(await save.innerText(), 'Сохранить');
+        assert.equal(await tools.locator('.post-edit-cancel').isVisible(), false);
+        await menu.tap();
+        const popup = page.locator('.post-editor-context-menu');
+        const popupBox = await popup.boundingBox();
+        assert.ok(popupBox.y >= 36 && popupBox.y + popupBox.height <= (await menu.boundingBox()).y + 1,
+            'The open menu fits above its trigger and the keyboard');
+        assert.equal(await popup.locator('[data-context-action="save-draft"]').isVisible(), false);
+        await popup.locator('[data-context-action="discard-changes"]').tap();
+        await page.locator('[data-discard-changes-action="continue"]').tap();
+        assert.ok((await body.innerText()).includes('Правка'), 'Continuing after cancel retains the edit');
+        const lastLineBottom = await body.evaluate(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const last = () => Array.from(range.getClientRects()).filter(r => r.height).at(-1).bottom;
+            scrollBy(0, last() - 338);
+            return last();
+        });
+        assert.ok(lastLineBottom > 36 && lastLineBottom < (await menu.boundingBox()).y,
+            'The final line can scroll clear of both controls');
+        await page.evaluate(() => {
+            delete visualViewport.height;
+            delete visualViewport.offsetTop;
+            visualViewport.dispatchEvent(new Event('resize'));
+        });
+        await checkCorners(800);
+        await menu.tap();
+        await page.locator('[data-context-action="discard-changes"]').tap();
+        await page.locator('[data-discard-changes-action="discard"]').tap();
+        await save.waitFor({state: 'hidden'});
+        assert.equal(await tools.evaluate(el => getComputedStyle(el).position), 'sticky');
+    } finally { await page.close(); }
 }
 
 export async function runToolScrollRegressions(browser, origin) {
@@ -108,9 +187,13 @@ export async function runToolScrollRegressions(browser, origin) {
                 const check = async label => {
                     await settle();
                     const current = await geometry();
-                    assert.ok(current.tools.top >= 8 && current.tools.bottom <= 700 - 8,
-                        `${width}px/${editing}/${label}: tools stay visible: ${JSON.stringify(current)}`);
-                    assert.ok(current.tools.bottom <= current.card.bottom + 1, 'The tools stay inside their own article');
+                    if (editing && width === 390) {
+                        assert.ok(Math.abs(current.tools.bottom - 700) <= 1, 'Mobile actions stay at the visible bottom');
+                    } else {
+                        assert.ok(current.tools.top >= 8 && current.tools.bottom <= 700 - 8,
+                            `${width}px/${editing}/${label}: tools stay visible: ${JSON.stringify(current)}`);
+                        assert.ok(current.tools.bottom <= current.card.bottom + 1, 'The rail stays inside its own article');
+                    }
                     assert.ok(Math.abs(current.tools.left - initialTools.x) < 1, 'Scrolling keeps the existing horizontal position');
                     assert.deepEqual(await card.locator('[data-post-inplace-body]').evaluate(body => ({text: body.textContent, width: body.getBoundingClientRect().width})), original,
                         'Floating tools never change the prose or its width');
@@ -123,11 +206,12 @@ export async function runToolScrollRegressions(browser, origin) {
                 await check('end');
                 await card.evaluate(card => scrollTo(0, card.getBoundingClientRect().bottom + scrollY + 50));
                 await settle();
-                assert.ok((await geometry()).tools.bottom < 0, 'Tools leave the viewport with their article');
+                if (editing && width === 390) await check('past article');
+                else assert.ok((await geometry()).tools.bottom < 0, 'Tools leave the viewport with their article');
                 await page.evaluate(() => scrollTo(0, 850));
                 await check('back');
             }
         } finally { await context.close(); }
     }
-    console.log(`${browser.browserType().name()}: post tools follow scrolling while reading and editing, retain the gutter and stop at their article boundary`);
+    console.log(`${browser.browserType().name()}: reading and desktop rails follow the article, mobile editing controls follow the viewport`);
 }

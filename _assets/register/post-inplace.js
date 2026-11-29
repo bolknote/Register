@@ -415,7 +415,8 @@
             element.className = 'post-save-feedback';
             element.setAttribute('aria-hidden', 'true');
             element.innerHTML = '<span class="post-save-spinner"></span>'
-                + '<svg class="post-save-check" viewBox="0 0 24 24"><path pathLength="1" d="m5 12.2 4.2 4.2L19 6.8"/></svg>';
+                + '<svg class="post-save-check" viewBox="0 0 24 24"><path pathLength="1" d="m5 12.2 4.2 4.2L19 6.8"/></svg>'
+                + '<span class="post-save-label"></span>';
             tools.append(element);
             feedback = {element, timer: null};
             postSaveFeedback.set(card, feedback);
@@ -423,6 +424,7 @@
         const message = phase === 'saving'
             ? editorConfig().saveWorking || 'Saving…'
             : editorConfig().saveDone || 'Saved';
+        feedback.element.querySelector('.post-save-label').textContent = message;
         tools.dataset.postSaveState = phase;
         if (phase === 'saving') {
             // The editing card is inert while submitting. Announce progress
@@ -513,6 +515,19 @@
         return fallback instanceof HTMLElement ? fallback : null;
     }
 
+    function fitMobileEditorViewport() {
+        const viewport = window.visualViewport;
+        if (!viewport || !window.matchMedia('(max-width: 760px)').matches
+            || !document.querySelector('.post-card.is-editing, .post-inplace-tools[data-post-save-state]')) return;
+        // Fixed elements use the layout viewport. The keyboard can resize or
+        // pan only the visual viewport, leaving the layout dimensions intact.
+        const root = document.documentElement;
+        root.style.setProperty('--post-viewport-left', viewport.offsetLeft + 'px');
+        root.style.setProperty('--post-viewport-right', Math.max(0, root.clientWidth - viewport.offsetLeft - viewport.width) + 'px');
+        root.style.setProperty('--post-viewport-bottom', Math.max(0, root.clientHeight - viewport.offsetTop - viewport.height) + 'px');
+        root.style.setProperty('--post-viewport-height', viewport.height + 'px');
+    }
+
     function toggleEditingTools(card, editing) {
         const tools = card.querySelector(':scope > .post-inplace-tools');
         if (!tools) {
@@ -524,17 +539,22 @@
         tools.querySelector('.post-edit-save')?.toggleAttribute('hidden', !editing);
         tools.querySelector('.post-edit-cancel')?.toggleAttribute('hidden', !editing);
         tools.querySelector('.post-edit-menu')?.toggleAttribute('hidden', !editing);
-        tools.querySelector('.post-edit-draft')?.toggleAttribute('hidden', !editing
-            || !(card.hasAttribute('data-post-creating') || card.classList.contains('is-draft-preview')));
+        const publishing = card.hasAttribute('data-post-creating') || card.classList.contains('is-draft-preview');
+        tools.querySelector('.post-edit-draft')?.toggleAttribute('hidden', !editing || !publishing);
         const save = tools.querySelector('.post-edit-save');
         if (save && editorConfig().publishLabel) {
             save.dataset.saveLabel ||= save.getAttribute('aria-label') || save.dataset.shortcutTitle || save.title || save.textContent.trim();
-            const label = card.hasAttribute('data-post-creating') || card.classList.contains('is-draft-preview')
-                ? editorConfig().publishLabel : save.dataset.saveLabel;
+            const label = publishing ? editorConfig().publishLabel : save.dataset.saveLabel;
+            const caption = save.querySelector('.post-edit-save-label');
+            if (caption) {
+                caption.dataset.saveLabel ||= caption.textContent;
+                caption.textContent = publishing ? label : caption.dataset.saveLabel;
+            }
             save.dataset.shortcutTitle = label;
             save.title = label + ' — ' + editorShortcuts.save[0];
             save.setAttribute('aria-label', label);
         }
+        if (editing) fitMobileEditorViewport();
     }
 
     function localDateTimeValue(timestamp) {
@@ -4500,7 +4520,7 @@
 
     function visibleContextButtons(menu) {
         return Array.from(menu.querySelectorAll('button:not(:disabled)')).filter((button) => {
-            return button.closest('[hidden]') === null;
+            return button.getClientRects().length > 0;
         });
     }
 
@@ -5725,6 +5745,12 @@
     }
 
     function handleContextAction(state, action) {
+        if (action === 'discard-changes' || action === 'save-draft') {
+            closeContextMenu(state, false);
+            if (action === 'discard-changes') requestCloseEditor(state.card, true);
+            else if (state.floatingDate) submit(state.form, 'draft');
+            return;
+        }
         if (action === 'close-menu') {
             closeContextMenu(state, true);
             return;
@@ -5916,7 +5942,9 @@
         }
         const {anchor, viewport} = createContextMenuAnchor();
         menu.classList.toggle('is-image-menu', targetImage !== null);
+        menu.classList.toggle('from-tools-button', Boolean(target?.closest('.post-edit-menu')));
         viewport.append(fragment);
+        menu.querySelector('[data-context-action="save-draft"]')?.toggleAttribute('hidden', !state.floatingDate);
         menu.querySelectorAll('[data-context-selection-only]').forEach((element) => {
             element.hidden = targetImage !== null || !selected;
         });
@@ -6418,7 +6446,7 @@
             if (inlineCaptionState.contextMenu) {
                 closeContextMenu(inlineCaptionState, true);
             } else {
-                openContextMenu(inlineCaptionState, null, null, range);
+                openContextMenu(inlineCaptionState, null, editorMenu, range);
             }
             return;
         }
@@ -6745,7 +6773,10 @@
     document.addEventListener('focusin', syncBoundaryCaret, false);
     document.addEventListener('focusout', () => window.setTimeout(syncBoundaryCaret, 0), false);
 
+    window.visualViewport?.addEventListener('resize', fitMobileEditorViewport);
+    window.visualViewport?.addEventListener('scroll', fitMobileEditorViewport);
     window.addEventListener('resize', () => {
+        fitMobileEditorViewport();
         document.querySelectorAll('.post-card.is-editing').forEach((card) => {
             const state = editorStates.get(card);
             if (state?.contextMenu) {

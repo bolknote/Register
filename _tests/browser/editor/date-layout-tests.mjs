@@ -61,7 +61,12 @@ export async function runDateLayoutRegressions(browser, origin) {
                 if (process.env.EDITOR_DATE_SCREENSHOT && width === 1280 && body === image) {
                     await page.locator('.post-card').screenshot({path: process.env.EDITOR_DATE_SCREENSHOT});
                 }
-                await page.getByRole('button', {name: 'Cancel', exact: true}).click();
+                if (width === 390) {
+                    await page.locator('.post-edit-menu').click();
+                    await page.getByRole('menuitem', {name: 'Discard changes'}).click();
+                } else {
+                    await page.getByRole('button', {name: 'Cancel', exact: true}).click();
+                }
                 await page.getByRole('button', {name: 'Discard changes', exact: true}).click();
                 await page.waitForFunction(() => !document.querySelector('.post-card.is-editing'));
                 const after = await readingLayout();

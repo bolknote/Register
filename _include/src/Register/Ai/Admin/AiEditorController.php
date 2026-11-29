@@ -13,6 +13,7 @@ use Register\Ai\AiClient;
 use Register\Ai\AiException;
 use Register\Ai\AiSettings;
 use Register\Ai\ImageAltPolicy;
+use Register\Ai\InvalidProofreadingResult;
 use Register\AdminYard\Config\FieldConfig;
 use Register\AdminYard\Form\FormParams;
 use Register\AdminYard\SettingStorage\SettingStorageInterface;
@@ -72,6 +73,8 @@ final readonly class AiEditorController
                 'result'  => $this->aiClient->generate($action, mb_substr($title, 0, 500), $text),
                 'target'  => $action,
             ]);
+        } catch (InvalidProofreadingResult) {
+            return $this->error($this->translator->trans('Invalid AI proofreading result'), Response::HTTP_BAD_GATEWAY);
         } catch (AiException $exception) {
             return $this->error($exception->getMessage(), Response::HTTP_BAD_GATEWAY);
         }

@@ -165,10 +165,12 @@ $analyticsSection = (string)($tagNames[0] ?? '');
     </button>
     </div>
     <button class="post-inplace-button post-edit-menu" type="button" title="<?php echo register_htmlencode($trans('Editor tools')); ?>" aria-label="<?php echo register_htmlencode($trans('Editor tools')); ?>" aria-haspopup="menu" aria-expanded="false" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path d="M4 6h3m4 0h9M4 12h9m4 0h3M4 18h3m4 0h9" />
-            <circle cx="9" cy="6" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="9" cy="18" r="2" />
-        </svg>
+        <span class="post-edit-menu-face">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 6h3m4 0h9M4 12h9m4 0h3M4 18h3m4 0h9" />
+                <circle cx="9" cy="6" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="9" cy="18" r="2" />
+            </svg>
+        </span>
     </button>
     <button class="post-inplace-button post-edit-draft" type="button" title="<?php echo register_htmlencode($trans('Save post draft')); ?>" aria-label="<?php echo register_htmlencode($trans('Save post draft')); ?>" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6M9 16h6"/></svg>
@@ -177,6 +179,7 @@ $analyticsSection = (string)($tagNames[0] ?? '');
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="m5 12.2 4.2 4.2L19 6.8" />
         </svg>
+        <span class="post-edit-save-label"><?php echo $trans('Save'); ?></span>
     </button>
     <button class="post-inplace-button post-edit-cancel" type="button" title="<?php echo $trans('Cancel post changes'); ?>" aria-label="<?php echo $trans('Cancel post changes'); ?>" data-editor-shortcut="cancel" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
