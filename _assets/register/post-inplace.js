@@ -515,6 +515,7 @@
         return fallback instanceof HTMLElement ? fallback : null;
     }
 
+    let mobileViewportSheet;
     function fitMobileEditorViewport() {
         const viewport = window.visualViewport;
         if (!viewport || !window.matchMedia('(max-width: 760px)').matches
@@ -522,10 +523,18 @@
         // Fixed elements use the layout viewport. The keyboard can resize or
         // pan only the visual viewport, leaving the layout dimensions intact.
         const root = document.documentElement;
-        root.style.setProperty('--post-viewport-left', viewport.offsetLeft + 'px');
-        root.style.setProperty('--post-viewport-right', Math.max(0, root.clientWidth - viewport.offsetLeft - viewport.width) + 'px');
-        root.style.setProperty('--post-viewport-bottom', Math.max(0, root.clientHeight - viewport.offsetTop - viewport.height) + 'px');
-        root.style.setProperty('--post-viewport-height', viewport.height + 'px');
+        if (!mobileViewportSheet) {
+            mobileViewportSheet = new CSSStyleSheet();
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, mobileViewportSheet];
+        }
+        const right = Math.max(0, root.clientWidth - viewport.offsetLeft - viewport.width);
+        const bottom = Math.max(0, root.clientHeight - viewport.offsetTop - viewport.height);
+        mobileViewportSheet.replaceSync(`:root {
+            --post-viewport-left: ${viewport.offsetLeft}px;
+            --post-viewport-right: ${right}px;
+            --post-viewport-bottom: ${bottom}px;
+            --post-viewport-height: ${viewport.height}px;
+        }`);
     }
 
     function toggleEditingTools(card, editing) {
