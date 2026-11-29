@@ -434,12 +434,11 @@ try {
             await savedCard.locator('.post-edit-start').focus();
             await savedCard.locator('.post-edit-start').press('Enter');
 
-            // Exercise desktop keyboard access with real server resources;
-            // resizing a mouse context must not expose the touch-only button.
+            // The compact layout offers the tools menu with either mouse or touch.
             const editorTools = savedCard.getByRole('button', {name: 'Editor tools', exact: true, includeHidden: true});
             for (const width of [320, 390]) {
                 await page.setViewportSize({width, height: 844});
-                assert.equal(await editorTools.isVisible(), false, 'A narrow mouse viewport has no extra editor-menu button');
+                assert.equal(await editorTools.isVisible(), true, 'The compact editor exposes its tools menu in a narrow mouse viewport');
                 const geometry = await savedCard.evaluate(card => {
                     const tools = card.querySelector('.post-inplace-tools').getBoundingClientRect();
                     const time = card.querySelector('.post.time time').getBoundingClientRect();
