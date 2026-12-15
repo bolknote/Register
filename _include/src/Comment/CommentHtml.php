@@ -22,6 +22,8 @@ final class CommentHtml
 {
     private const string STORAGE_PREFIX = '<!--register-comment-html:v1-->';
 
+    private const string WEB_TEXT_PARTS = '~(\$\$[\s\S]*?\$\$|(?<![\p{L}\p{M}\p{N}_@])https?://[^\s<>"\x27\x60«»“”‘’…]+)~iu';
+
     /** @var array<string, string> */
     private const array TAG_ALIASES = [
         'b'      => 'strong',
@@ -234,14 +236,13 @@ final class CommentHtml
         \DOMNode $node,
         bool $allowManagedCommentMedia,
         array $telegramAttachmentLabels,
+        bool $linkifyText = true,
     ): string
     {
         if ($node instanceof \DOMText) {
-            return htmlspecialchars(
-                $node->nodeValue ?? '',
-                ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5,
-                'UTF-8',
-            );
+            $text = $node->nodeValue ?? '';
+
+            return $linkifyText ? self::autoLinkText($text) : self::encodeAttribute($text);
         }
 
         if (!$node instanceof \DOMElement) {
@@ -278,7 +279,7 @@ final class CommentHtml
 
             $children = '';
             foreach ($node->childNodes as $child) {
-                $children .= self::sanitizeNode($child, $allowManagedCommentMedia, []);
+                $children .= self::sanitizeNode($child, $allowManagedCommentMedia, [], $linkifyText);
             }
 
             if (trim(strip_tags($children)) === '') {
@@ -325,9 +326,13 @@ final class CommentHtml
             return '';
         }
 
+        $tag = self::TAG_ALIASES[$sourceTag] ?? $sourceTag;
+        $href = $tag === 'a' ? self::safeHref($node->getAttribute('href')) : null;
+        $unlinked = $tag === 'span' && $node->hasAttribute('data-comment-no-autolink');
+        $linkifyChildren = $linkifyText && !$unlinked && $href === null && !in_array($tag, ['code', 'pre'], true);
         $children = '';
         foreach ($node->childNodes as $child) {
-            $children .= self::sanitizeNode($child, $allowManagedCommentMedia, $telegramAttachmentLabels);
+            $children .= self::sanitizeNode($child, $allowManagedCommentMedia, $telegramAttachmentLabels, $linkifyChildren);
         }
 
         if (
@@ -341,10 +346,11 @@ final class CommentHtml
         }
 
         if ($sourceTag === 'span') {
-            return self::applySafeSpanStyle($children, $node->getAttribute('style'));
+            $children = self::applySafeSpanStyle($children, $node->getAttribute('style'));
+
+            return $unlinked ? '<span data-comment-no-autolink="">' . $children . '</span>' : $children;
         }
 
-        $tag = self::TAG_ALIASES[$sourceTag] ?? $sourceTag;
         if (!isset(self::ALLOWED_TAGS[$tag])) {
             return $children;
         }
@@ -354,7 +360,6 @@ final class CommentHtml
         }
 
         if ($tag === 'a') {
-            $href = self::safeHref($node->getAttribute('href'));
             if ($href === null) {
                 return $children;
             }
@@ -370,6 +375,73 @@ final class CommentHtml
         }
 
         return '<' . $tag . '>' . $children . '</' . $tag . '>';
+    }
+
+    private static function autoLinkText(string $text): string
+    {
+        if (!str_contains($text, '://')) {
+            return self::encodeAttribute($text);
+        }
+
+        $parts = preg_split(self::WEB_TEXT_PARTS, $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
+            return self::encodeAttribute($text);
+        }
+
+        $html = '';
+        foreach ($parts as $index => $part) {
+            // Odd parts are either a complete formula or a candidate URL.
+            if ($index % 2 === 0 || str_starts_with($part, '$$')) {
+                $html .= self::encodeAttribute($part);
+                continue;
+            }
+
+            $unmatchedClosings = [
+                ')' => substr_count($part, ')') - substr_count($part, '('),
+                ']' => substr_count($part, ']') - substr_count($part, '['),
+                '}' => substr_count($part, '}') - substr_count($part, '{'),
+            ];
+            $urlLength = \strlen($part);
+            while ($urlLength > 0) {
+                $character = $part[$urlLength - 1];
+                if (($unmatchedClosings[$character] ?? 0) > 0) {
+                    --$unmatchedClosings[$character];
+                } elseif (!in_array($character, ['.', ',', ';', ':', '!', '?'], true)) {
+                    break;
+                }
+
+                --$urlLength;
+            }
+
+            $url = substr($part, 0, $urlLength);
+            if (!self::isWebAddress($url)) {
+                $html .= self::encodeAttribute($part);
+                continue;
+            }
+
+            $encodedUrl = self::encodeAttribute($url);
+            $html .= '<a href="' . $encodedUrl . '" rel="nofollow ugc">' . $encodedUrl . '</a>'
+                . self::encodeAttribute(substr($part, $urlLength));
+        }
+
+        return $html;
+    }
+
+    private static function isWebAddress(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (!isset($parts['host']) || isset($parts['user']) || self::safeHref($url) === null) {
+            return false;
+        }
+
+        $host = $parts['host'];
+        if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+            return filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+        }
+
+        // parse_url may replace individual bytes in UTF-8 hosts. Check the
+        // original authority and retain its spelling in both href and label.
+        return preg_match('~^https?://[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*\.?(?::[0-9]+)?(?:[/?#]|$)~iu', $url) === 1;
     }
 
     private static function hasClass(\DOMElement $node, string $expected): bool

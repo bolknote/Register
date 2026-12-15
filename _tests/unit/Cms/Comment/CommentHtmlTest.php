@@ -14,6 +14,54 @@ use Register\Core\Comment\CommentHtml;
 
 final class CommentHtmlTest extends Unit
 {
+    public function testBareWebAddressesBecomeLinksInNewAndExistingRichComments(): void
+    {
+        $examples = [
+            ['https://example.test/path?a=1&amp;b=2#part', 'https://example.test/path?a=1&amp;b=2#part', '', ''],
+            ['(https://example.test/wiki/Topic_(part)).', 'https://example.test/wiki/Topic_(part)', '(', ').'],
+            ['http://example.test:8080/path,', 'http://example.test:8080/path', '', ','],
+            ['HTTPS://EXAMPLE.TEST/page!', 'HTTPS://EXAMPLE.TEST/page', '', '!'],
+            ['http://[::1]:8080/path', 'http://[::1]:8080/path', '', ''],
+            ['https://example.test/@user', 'https://example.test/@user', '', ''],
+            ['https://пример.рф/путь', 'https://пример.рф/путь', '', ''],
+        ];
+        foreach ($examples as [$text, $url, $before, $after]) {
+            $input = '<p>' . $text . '</p>';
+            $expected = '<p>' . $before . '<a href="' . $url . '" rel="nofollow ugc">'
+                . $url . '</a>' . $after . '</p>';
+            $stored = CommentHtml::sanitizeForStorage($input);
+            self::assertSame($expected, CommentHtml::render($stored, 'wrote:'), $text);
+            self::assertSame($expected, CommentHtml::render('<!--register-comment-html:v1-->' . $input, 'wrote:'), $text);
+            self::assertSame($stored, CommentHtml::sanitizeForStorage($stored), $text);
+        }
+    }
+
+    public function testAutomaticLinksRespectExistingLinksCodeAndFormulaSource(): void
+    {
+        $input = '<p><a href="/reference">https://example.test/source</a></p>'
+            . '<pre>https://example.test/code</pre><p><code>https://example.test/inline</code></p>'
+            . '<span data-comment-no-autolink="">https://example.test/removed</span>'
+            . '<p>$$\\href{https://example.test/math}{x}$$</p>';
+        $expected = str_replace('<a href="/reference">', '<a href="/reference" rel="nofollow ugc">', $input);
+        self::assertSame($expected, CommentHtml::render(CommentHtml::sanitizeForStorage($input), 'wrote:'));
+        self::assertSame($expected, CommentHtml::render('<!--register-comment-html:v1-->' . $input, 'wrote:'));
+    }
+
+    public function testAutomaticLinksCannotTurnEscapedMarkupOrInvalidAddressesIntoHtml(): void
+    {
+        $input = '<p>&quot;https://example.test/path&quot; &lt;script&gt;bad&lt;/script&gt; '
+            . 'https:// https://example.test\\@other.test/path abchttps://example.test</p>';
+        $expected = '<p>&quot;<a href="https://example.test/path" rel="nofollow ugc">https://example.test/path</a>'
+            . '&quot; &lt;script&gt;bad&lt;/script&gt; https:// https://example.test\\@other.test/path abchttps://example.test</p>';
+        self::assertSame($expected, CommentHtml::render(CommentHtml::sanitizeForStorage($input), 'wrote:'));
+        $unsafeLink = CommentHtml::sanitizeForStorage('<a href="javascript:alert(1)">https://example.test/safe</a>');
+        self::assertSame('<a href="https://example.test/safe" rel="nofollow ugc">https://example.test/safe</a>', CommentHtml::render($unsafeLink, 'wrote:'));
+        self::assertSame($unsafeLink, CommentHtml::sanitizeForStorage($unsafeLink));
+
+        $malformed = 'https://example.test@other.test/ https://[wrong] https://foo|bar https:///broken http://example.test:99999/';
+        self::assertSame($malformed, CommentHtml::render(CommentHtml::sanitizeForStorage($malformed), 'wrote:'));
+    }
+
     public function testRebuildsSubmittedHtmlFromAFormattingAllowList(): void
     {
         $stored = CommentHtml::sanitizeForStorage(<<<'HTML'
@@ -51,7 +99,7 @@ HTML);
     public function testTrailingBreaksAreRemovedFromNewAndExistingRichComments(): void
     {
         $html = 'Что-то не так с рсс<br>https://example.com/rss<br><br><br>';
-        $expected = 'Что-то не так с рсс<br>https://example.com/rss';
+        $expected = 'Что-то не так с рсс<br><a href="https://example.com/rss" rel="nofollow ugc">https://example.com/rss</a>';
 
         self::assertSame(
             '<!--register-comment-html:v1-->' . $expected,

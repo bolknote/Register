@@ -47,6 +47,92 @@ async function routeArticle(page, path, fragment) {
     }));
 }
 
+async function automaticLinkRegressions(browser, origin) {
+    await withPage(browser, async page => {
+        await openRichFixture(page, origin);
+        const editor = page.locator('#comment-form .comment-editor-surface');
+        const source = page.locator('#comment-form .comment-editor-source');
+        const links = editor.locator('a');
+        const hrefs = () => links.evaluateAll(nodes => nodes.map(node => node.getAttribute('href')));
+        const paste = (text, html = '') => editor.evaluate((surface, {text, html}) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', text);
+            if (html) data.setData('text/html', html);
+            surface.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: data}));
+        }, {text, html});
+        const address = 'https://example.test/article?a=1&b=2#part';
+        await editor.focus();
+        await paste(address);
+        assert.deepEqual(await hrefs(), [address], 'Plain clipboard URLs become clickable immediately');
+        assert.equal(await links.textContent(), address);
+        assert.equal(await links.getAttribute('rel'), 'nofollow ugc');
+        await page.evaluate(() => document.execCommand('undo'));
+        assert.equal(await editor.textContent(), '', 'The entire paste is a single undoable edit');
+        await page.evaluate(() => document.execCommand('redo'));
+        assert.deepEqual(await hrefs(), [address]);
+        await page.keyboard.type(' more');
+        assert.equal(await links.textContent(), address, 'Typing after paste must stay outside the link');
+        const draft = await source.inputValue();
+        await page.reload();
+        assert.deepEqual(await hrefs(), [address]);
+        assert.equal(await source.inputValue(), draft);
+        await links.evaluate(link => {
+            link.closest('[contenteditable]').focus();
+            getSelection().collapse(link.firstChild, link.textContent.indexOf('article'));
+        });
+        await page.keyboard.type('new-');
+        assert.deepEqual(await hrefs(), [address.replace('article', 'new-article')], 'Fixing the address also changes its destination');
+        assert.equal(await links.textContent(), (await hrefs())[0]);
+        await page.evaluate(() => document.execCommand('undo'));
+        assert.deepEqual(await hrefs(), await links.allTextContents(), 'Undo keeps the address and destination in sync');
+        await page.evaluate(() => document.execCommand('redo'));
+        assert.deepEqual(await hrefs(), [address.replace('article', 'new-article')]);
+
+        await editor.fill('');
+        await page.keyboard.type('Read https://example.test/one ');
+        const typed = await source.inputValue();
+        await page.evaluate(() => document.execCommand('undo'));
+        await page.evaluate(() => document.execCommand('redo'));
+        assert.equal(await source.inputValue(), typed, 'Redo must not duplicate a typed address or preceding text');
+        assert.equal((await editor.textContent()).replaceAll('\u00a0', ' '), 'Read https://example.test/one ');
+
+        await editor.fill('');
+        await page.keyboard.type('See (http://example.test/wiki/Topic_(part)). ');
+        await page.keyboard.type('https://example.test/second');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('Next');
+        assert.deepEqual(await hrefs(), ['http://example.test/wiki/Topic_(part)', 'https://example.test/second']);
+        assert.deepEqual(await links.allTextContents(), await hrefs());
+        assert.equal((await editor.innerText()).replace(/\s+/gu, ' '), 'See (http://example.test/wiki/Topic_(part)). https://example.test/second Next');
+        await editor.fill('Read ' + address);
+        assert.match(await source.inputValue(), /<a href="https:\/\/example.test\/article\?a=1&amp;b=2#part" rel="nofollow ugc">/u,
+            'A URL at the end of the comment needs no trailing space to be submitted');
+
+        await editor.fill('');
+        await paste('', '<strong>«https://пример.рф/путь»</strong> <a href="/reference">https://example.test/label</a>'
+            + ' <code>https://example.test/code</code> <pre>https://example.test/pre</pre> $$\\href{https://example.test/math}{x}$$');
+        assert.deepEqual(await hrefs(), ['https://пример.рф/путь', '/reference']);
+        assert.equal(await editor.locator('strong a').textContent(), 'https://пример.рф/путь');
+        assert.ok((await source.inputValue()).includes('$$\\href{https://example.test/math}{x}$$'));
+        for (const selector of ['code', 'pre', 'a[href="/reference"]']) {
+            await editor.locator(selector).evaluate(node => getSelection().collapse(node.firstChild, 3));
+            await paste(address, '<a href="https://example.test/other">https://example.test/other</a>');
+            assert.deepEqual(await hrefs(), ['https://пример.рф/путь', '/reference'], 'No links inside ' + selector);
+        }
+        await editor.fill('');
+        await paste('https:// https://example.test\\@other.test https://example.test@other.test https://[wrong] abcHTTPS://example.test <b>unchanged</b>');
+        assert.deepEqual(await hrefs(), []);
+        assert.ok((await editor.textContent()).includes('<b>unchanged</b>'));
+
+        await editor.fill('');
+        await paste('', '<blockquote><strong>See</strong></blockquote>');
+        await editor.locator('strong').evaluate(node => getSelection().collapse(node.firstChild, 3));
+        await page.keyboard.type(' https://example.test/quote ');
+        assert.equal(await editor.locator('blockquote strong a').textContent(), 'https://example.test/quote');
+        assert.equal((await editor.textContent()).replaceAll('\u00a0', ' '), 'See https://example.test/quote ');
+    });
+}
+
 async function richDraftRegressions(browser, origin) {
     await withPage(browser, async page => {
         await openRichFixture(page, origin);
@@ -82,6 +168,7 @@ async function richDraftRegressions(browser, origin) {
         await form.locator('[data-comment-link-remove]').click();
         assert.equal(await editor.locator('a').count(), 0);
         await assertStored();
+        assert.equal(await editor.locator('a').count(), 0, 'An explicit unlink must survive restoring the draft');
         for (const key of ['Backspace', 'Delete']) {
             await editor.fill('$$x+1$$');
             await editor.locator('.comment-editor-formula').waitFor();
@@ -460,6 +547,7 @@ async function deferredFormRegressions(browser, origin) {
 }
 
 export async function runCommentSubmissionRegressions(browser, origin) {
+    await automaticLinkRegressions(browser, origin);
     await deferredFormRegressions(browser, origin);
     await richDraftRegressions(browser, origin);
     await storageRegressions(browser, origin);

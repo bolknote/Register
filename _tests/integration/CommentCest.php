@@ -158,6 +158,36 @@ class CommentCest
         $I->seeElement('.comment-submit[value="Send comment"]');
     }
 
+    public function testGuestAddressBecomesOneLinkAfterEmailConfirmationAndModeration(\IntegrationTester $I): void
+    {
+        /** @var DbLayer $dbLayer */
+        $dbLayer = $I->grabService(DbLayer::class);
+        $this->insertArticle($dbLayer);
+        $address = 'https://example.test/article?a=1&b=2#section';
+        $text = 'Read (' . $address . ').';
+        $I->sendPost('https://localhost/thread-test', [
+            'name'  => 'Reader',
+            'email' => 'reader@example.test',
+            'text'  => $text,
+        ]);
+        $I->seeResponseCodeIs(302);
+        $I->amOnPage($this->callbackUrl($I->grabPublicAuthMails()[0]['message']));
+        $I->see('Your comment is confirmed and awaiting moderation.', '[role="status"]');
+
+        $comment = $dbLayer->select('id', 'text')->from(CommentSchema::TABLE_NAME)
+            ->where('nick = :nick')->setParameter('nick', 'Reader')->execute()->fetchAssoc();
+        $I->assertIsArray($comment);
+        $I->assertSame($text, CommentHtml::plainText((string)$comment['text']));
+        $I->assertSame($text, CommentHtml::mailText((string)$comment['text']));
+
+        /** @var SpamFeedbackService $feedback */
+        $feedback = $I->grabService(SpamFeedbackService::class);
+        $I->assertTrue($feedback->markHam((int)$comment['id'], ContentType::PAGE));
+        $I->amOnPage('https://localhost/thread-test');
+        $I->see($address, '.comment-body a[href="' . $address . '"][rel="nofollow ugc"]');
+        $I->assertSame([$address], $I->grabMultiple('.comment-body a'));
+    }
+
     public function testSavesATopLevelCommentWithAnEmptyParentId(\IntegrationTester $I): void
     {
         /** @var DbLayer $dbLayer */

@@ -6,6 +6,7 @@
     }
 
     const states = new WeakMap();
+    const automaticAddresses = new WeakMap();
     const maximumFormulaLength = 10000;
     const aliases = new Map([
         ['B', 'strong'],
@@ -50,9 +51,59 @@
         return href;
     }
 
-    function appendSanitizedNode(node, output) {
+    // Keep these boundaries in sync with CommentHtml. Skip complete formulas
+    // and keep balanced parentheses in paths and IPv6 brackets in hosts.
+    function webAddresses(text) {
+        if (!text.includes('://')) return [];
+        const addresses = [];
+        const pattern = /\$\$[\s\S]*?\$\$|(?:^|[^\p{L}\p{M}\p{N}_@])(https?:\/\/[^\s<>"'\x60«»“”‘’…]+)/giu;
+        for (const match of text.matchAll(pattern)) {
+            const candidate = match[1];
+            if (!candidate) continue;
+            const extra = {')': 0, ']': 0, '}': 0};
+            for (const character of candidate) {
+                if (character === '(') extra[')']--;
+                else if (character === '[') extra[']']--;
+                else if (character === '{') extra['}']--;
+                else if (Object.hasOwn(extra, character)) extra[character]++;
+            }
+            let length = candidate.length;
+            while (length) {
+                const last = candidate[length - 1];
+                if (extra[last] > 0) extra[last]--;
+                else if (!'.,;:!?'.includes(last)) break;
+                length--;
+            }
+            const url = candidate.slice(0, length);
+            if (!normalizeLink(url) || /^https?:\/\/(?:\/|[^/?#]*@)/iu.test(url)) continue;
+            try {
+                const host = new URL(url).hostname;
+                if (!host || host.startsWith('.') || host.includes('..')) continue;
+            } catch (_) {
+                continue;
+            }
+            const start = match.index + match[0].length - candidate.length;
+            addresses.push({url, start, end: start + length});
+        }
+        return addresses;
+    }
+
+    function appendText(output, text, autoLink = true) {
+        let offset = 0;
+        for (const {url, start, end} of autoLink ? webAddresses(text) : []) {
+            const anchor = document.createElement('a');
+            anchor.setAttribute('href', url);
+            anchor.setAttribute('rel', 'nofollow ugc');
+            anchor.textContent = url;
+            output.append(text.slice(offset, start), anchor);
+            offset = end;
+        }
+        output.append(text.slice(offset));
+    }
+
+    function appendSanitizedNode(node, output, autoLink) {
         if (node.nodeType === Node.TEXT_NODE) {
-            output.appendChild(document.createTextNode(node.nodeValue || ''));
+            appendText(output, node.nodeValue || '', autoLink);
             return;
         }
         if (!(node instanceof Element) || droppedTags.has(node.tagName)) {
@@ -60,8 +111,9 @@
         }
 
         const tag = aliases.get(node.tagName) || node.tagName.toLowerCase();
-        if (!allowedTags.has(tag)) {
-            Array.from(node.childNodes).forEach((child) => appendSanitizedNode(child, output));
+        const unlinked = tag === 'span' && node.hasAttribute('data-comment-no-autolink');
+        if (!allowedTags.has(tag) && !unlinked) {
+            Array.from(node.childNodes).forEach((child) => appendSanitizedNode(child, output, autoLink));
             return;
         }
 
@@ -69,13 +121,15 @@
         if (tag === 'a') {
             const href = normalizeLink(node.getAttribute('href'));
             if (!href) {
-                Array.from(node.childNodes).forEach((child) => appendSanitizedNode(child, output));
+                Array.from(node.childNodes).forEach((child) => appendSanitizedNode(child, output, autoLink));
                 return;
             }
             clean.setAttribute('href', href);
             clean.setAttribute('rel', 'nofollow ugc');
         }
-        Array.from(node.childNodes).forEach((child) => appendSanitizedNode(child, clean));
+        if (unlinked) clean.setAttribute('data-comment-no-autolink', '');
+        const linkChildren = autoLink && !unlinked && !['a', 'pre', 'code'].includes(tag);
+        Array.from(node.childNodes).forEach((child) => appendSanitizedNode(child, clean, linkChildren));
         if (
             tag === 'p'
             && Array.from(clean.childNodes).every((child) => (
@@ -88,11 +142,14 @@
         output.appendChild(clean);
     }
 
-    function sanitizeHtml(html) {
+    function sanitizeHtml(html, allowLinks = true) {
         const input = document.createElement('template');
         input.innerHTML = String(html || '');
+        if (!allowLinks) {
+            input.content.querySelectorAll('a').forEach((link) => link.replaceWith(...link.childNodes));
+        }
         const output = document.createElement('div');
-        Array.from(input.content.childNodes).forEach((node) => appendSanitizedNode(node, output));
+        Array.from(input.content.childNodes).forEach((node) => appendSanitizedNode(node, output, allowLinks));
 
         return output.innerHTML;
     }
@@ -103,7 +160,7 @@
             if (index > 0) {
                 output.appendChild(document.createElement('br'));
             }
-            output.appendChild(document.createTextNode(line));
+            appendText(output, line);
         });
 
         return output.innerHTML;
@@ -333,6 +390,7 @@
     }
 
     function syncSource(state, notify = false) {
+        syncEditedAddresses(state.surface);
         const clone = state.surface.cloneNode(true);
         clone.querySelectorAll('[data-comment-formula-source]').forEach((formula) => {
             formula.replaceWith(document.createTextNode(formula.getAttribute('data-comment-formula-source') || ''));
@@ -482,10 +540,20 @@
             return;
         }
         const range = document.createRange();
-        range.selectNodeContents(link);
+        const keepPlain = webAddresses(link.textContent).length > 0;
+        if (keepPlain) range.selectNode(link);
+        else range.selectNodeContents(link);
         state.range = range;
         if (restoreSelection(state, range)) {
-            document.execCommand('unlink', false);
+            if (keepPlain) {
+                // Remember an explicit unlink across draft reloads and server rendering.
+                const span = document.createElement('span');
+                span.setAttribute('data-comment-no-autolink', '');
+                span.append(...link.cloneNode(true).childNodes);
+                document.execCommand('insertHTML', false, sanitizeHtml(span.outerHTML));
+            } else {
+                document.execCommand('unlink', false);
+            }
         }
         closeLinkPanel(state, false);
         rememberSelection(state);
@@ -671,22 +739,79 @@
         });
     }
 
-    function insertPastedContent(state, event) {
-        const html = event.clipboardData?.getData('text/html') || '';
-        const text = event.clipboardData?.getData('text/plain') || '';
-        event.preventDefault();
-        if (html !== '') {
-            const clean = sanitizeHtml(html);
-            if (clean !== '') {
-                document.execCommand('insertHTML', false, clean);
+    function canAutoLink(range) {
+        return range && !rangeElement(range)?.closest('a, code, pre, [data-comment-no-autolink], [data-comment-formula-source]');
+    }
+
+    function syncEditedAddresses(surface) {
+        // Native undo restores text, but not href changes. Follow edits only
+        // while the destination is the address we last saw, never a custom one.
+        for (const link of surface.querySelectorAll('a')) {
+            const href = link.getAttribute('href');
+            const text = link.textContent;
+            if (href === text && /^https?:\/\//iu.test(text)) {
+                automaticAddresses.set(link, href);
+            } else if (automaticAddresses.get(link) === href) {
+                const url = webAddresses(text)[0]?.url === text ? text : null;
+                if (url === href) continue;
+                if (url) link.setAttribute('href', url);
+                else link.removeAttribute('href');
+                automaticAddresses.set(link, url);
             } else {
-                document.execCommand('insertText', false, text);
+                automaticAddresses.delete(link);
             }
+        }
+    }
+
+    function completeTypedLink(state, spaceEvent = null) {
+        const range = currentRange(state);
+        if (!range?.collapsed || !canAutoLink(range) || range.startContainer.nodeType !== Node.TEXT_NODE) return;
+        const node = range.startContainer;
+        const before = node.data.slice(0, range.startOffset);
+        const address = webAddresses(before).at(-1);
+        if (!address || !/^[.,;:!?)\]}»”’…"]*$/u.test(before.slice(address.end))) return;
+
+        // A single replacement keeps undo/redo intact in WebKit. Browsers
+        // may drop a leading space inside a quote, so leave it in place.
+        let html = plainTextHtml(before.slice(address.start)) + (spaceEvent ? '&nbsp;' : '');
+        for (let parent = node.parentElement; parent && parent !== state.surface; parent = parent.parentElement) {
+            if (parent.matches('strong, b, em, i, s, strike, del')) {
+                const tag = aliases.get(parent.tagName) || parent.localName;
+                html = '<' + tag + '>' + html + '</' + tag + '>';
+            }
+        }
+        const caret = range.cloneRange();
+        window.getSelection().setBaseAndExtent(node, address.start, node, range.startOffset);
+        if (document.execCommand('insertHTML', false, html)) {
+            spaceEvent?.preventDefault();
+        } else {
+            restoreSelection(state, caret);
+        }
+    }
+
+    function insertPastedContent(state, text, html = '') {
+        const autoLink = canAutoLink(currentRange(state));
+        let clean = html ? sanitizeHtml(html, autoLink) : '';
+        if (!clean && autoLink && text.includes('://')) clean = plainTextHtml(text);
+        if (clean) {
+            document.execCommand('insertHTML', false, clean);
         } else {
             document.execCommand('insertText', false, text);
         }
         renderCompleteFormulas(state);
         syncSource(state, true);
+    }
+
+    function leaveUnlinkedText(state, event) {
+        const range = currentRange(state);
+        const unlinked = rangeElement(range)?.closest('[data-comment-no-autolink]');
+        if (!unlinked || !range.collapsed) return;
+        const rest = range.cloneRange();
+        rest.setEndAfter(unlinked);
+        if (rest.toString() !== '') return;
+        // Browsers otherwise extend the span to everything typed after it.
+        setCaretBeside(unlinked, true);
+        if (document.execCommand('insertHTML', false, '<span>&nbsp;</span>')) event.preventDefault();
     }
 
     function handleKeydown(state, event) {
@@ -715,15 +840,15 @@
             }
         }
 
-        if (
-            event.key === 'Enter'
-            && !event.shiftKey
-            && !event.altKey
-            && !event.isComposing
-        ) {
+        if (event.key === 'Enter' && !event.altKey && !event.isComposing) {
+            if (event.shiftKey) {
+                completeTypedLink(state);
+                return;
+            }
             if (handleQuotationParagraph(state, event)) {
                 return;
             }
+            completeTypedLink(state);
             const range = currentRange(state);
             const rangeNode = range?.startContainer;
             const rangeElement = rangeNode instanceof Element ? rangeNode : rangeNode?.parentElement;
@@ -839,18 +964,28 @@
             state.paragraphKeyDown = false;
         }, {signal: controller.signal});
         surface.addEventListener('beforeinput', (event) => {
+            if (event.isComposing || !event.cancelable) return;
+            if (event.inputType === 'insertText' && event.data === ' ') {
+                leaveUnlinkedText(state, event);
+                if (!event.defaultPrevented) completeTypedLink(state, event);
+            } else if (event.inputType === 'insertLineBreak') {
+                completeTypedLink(state);
+            }
             // A real keyboard's keydown already handled (or deliberately left)
             // Enter. Some WebKit versions also call Shift+Enter insertParagraph.
             if (event.inputType === 'insertParagraph' && !state.paragraphKeyDown) {
-                handleQuotationParagraph(state, event);
+                if (!handleQuotationParagraph(state, event)) completeTypedLink(state);
             }
         }, {signal: controller.signal});
-        surface.addEventListener('paste', (event) => insertPastedContent(state, event), {signal: controller.signal});
+        surface.addEventListener('paste', (event) => {
+            event.preventDefault();
+            insertPastedContent(state, event.clipboardData?.getData('text/plain') || '', event.clipboardData?.getData('text/html') || '');
+        }, {signal: controller.signal});
         surface.addEventListener('drop', (event) => {
             event.preventDefault();
             const text = event.dataTransfer?.getData('text/plain') || '';
             if (text !== '') {
-                document.execCommand('insertText', false, text);
+                insertPastedContent(state, text);
             }
         }, {signal: controller.signal});
         surface.addEventListener('pointerdown', (event) => {
