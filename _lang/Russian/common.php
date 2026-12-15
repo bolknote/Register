@@ -114,7 +114,7 @@ return [
     'Reactions'              => 'Реакции',
     'Email privacy note'     => 'Никогда не публикуется.',
     'Formatting help'        => 'Как оформить текст',
-    'Commenting as'          => 'Вы пишете как',
+    'Commenting as'          => 'Вы:',
     'Comment editor toolbar' => 'Форматирование комментария',
     'Comment editor placeholder' => 'Напишите комментарий…',
     'Bold'                   => 'Жирный',

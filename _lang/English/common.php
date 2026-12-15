@@ -114,7 +114,7 @@ return [
     'Reactions'              => 'Reactions',
     'Email privacy note'     => 'Never published.',
     'Formatting help'        => 'Formatting',
-    'Commenting as'          => 'Commenting as',
+    'Commenting as'          => 'You:',
     'Comment editor toolbar' => 'Comment formatting',
     'Comment editor placeholder' => 'Write a comment…',
     'Bold'                   => 'Bold',

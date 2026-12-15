@@ -4,6 +4,7 @@ declare(strict_types = 1);
 
 use Register\AdminYard\Translator;
 use Register\Core\Config\DynamicConfigProvider;
+use Register\Core\Model\AuthenticatedPublicUser;
 use Register\Core\Model\UrlBuilder;
 use Register\Core\Template\Viewer;
 
@@ -21,6 +22,7 @@ $panel = ($argv[4] ?? '') === 'panel';
 $locale = ($argv[5] ?? 'ru') === 'en' ? 'en' : 'ru';
 $prefix = $argv[6] ?? '';
 $deferred = ($argv[7] ?? '') === 'deferred';
+$userName = $argv[8] ?? '';
 $urlBuilder = new UrlBuilder('', '', $prefix);
 $return = $urlBuilder->rawLink('/all/auth-example', ['view=full']) . '#comment-draft';
 $query = ['providers' => $providers, 'email' => $email ? '1' : '0', 'lang' => $locale, 'return' => $return];
@@ -65,6 +67,9 @@ echo '<!doctype html><html lang="' . $locale . '"><head><meta charset="utf-8">'
     ]) : $viewer->render('comment_form', [
         'id' => '1', 'action' => $urlBuilder->rawLink('/all/auth-example'), 'cancelReplyUrl' => $urlBuilder->rawLink('/all/auth-example') . '#add-comment',
         'antispamToken' => 'fixture-token', 'syntaxHelpItems' => [],
+        'authenticatedUser' => $userName === '' ? null : new AuthenticatedPublicUser(
+            1, 'reader', 'reader@example.test', $userName, false, false, false, false, false, 'fixture-session',
+        ),
         'commentFieldNames' => array_combine(
             ['text', 'name', 'email', 'subscribed', 'homepage', 'id', 'parent_id', 'reply_number', 'reply_name'],
             ['text', 'name', 'email', 'subscribed', 'homepage', 'id', 'parent_id', 'reply_number', 'reply_name'],

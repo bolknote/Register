@@ -22,6 +22,7 @@ export function createFixtureServer() {
                     authUrl.searchParams.get('lang') || 'ru',
                     authUrl.searchParams.get('prefix') || '',
                     authUrl.searchParams.get('deferred') === '1' ? 'deferred' : '',
+                    authUrl.searchParams.get('user') || '',
                 ], {encoding: 'utf8'}));
                 return;
             }

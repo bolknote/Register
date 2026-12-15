@@ -117,7 +117,47 @@ async function deferredFocusRegression(browser, origin) {
     } finally { await context.close(); }
 }
 
+async function compactCommentIdentityRegression(browser, origin) {
+    const page = await browser.newPage({viewport: {width: 393, height: 680}, javaScriptEnabled: false, hasTouch: true});
+    const user = 'Тестовый читатель';
+    try {
+        await page.goto(`${origin}/public-auth.html?user=${encodeURIComponent(user)}`);
+        const identity = page.locator('.comment-public-auth');
+        const logout = identity.getByRole('button', {name: 'Выйти', exact: true});
+        for (const width of [320, 393, 1280]) {
+            await page.setViewportSize({width, height: 680});
+            const layout = await identity.evaluate(element => {
+                const rect = node => node.getBoundingClientRect().toJSON();
+                return {row: rect(element), copy: rect(element.querySelector('.comment-public-auth-copy')),
+                    button: rect(element.querySelector('button'))};
+            });
+            assert.ok(layout.row.height <= Math.max(layout.copy.height, layout.button.height) + 1,
+                `The signed-in identity and logout button fit on one compact line at ${width}px: ${JSON.stringify(layout)}`);
+            assert.ok(layout.button.left >= layout.copy.right, 'The logout button follows the reader name');
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+        }
+        assert.equal((await identity.locator('.comment-public-auth-copy').textContent()).trim(), `Вы: ${user}`);
+        await page.setViewportSize({width: 320, height: 680});
+        await identity.locator('strong').evaluate(element => { element.textContent = 'ОченьДлинноеИмяЧитателя'.repeat(5); });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false,
+            'Long names wrap within the available width');
+        await logout.scrollIntoViewIfNeeded();
+        const form = identity.locator('form');
+        const csrf = await form.locator('[name="csrf_token"]').inputValue();
+        assert.ok(csrf);
+        await page.route('**/auth/logout', route => route.fulfill({contentType: 'text/html', body: 'Signed out'}));
+        const request = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/logout');
+        await logout.press('Enter');
+        const sent = await request;
+        assert.equal(sent.method(), 'POST');
+        const fields = new URLSearchParams(sent.postData());
+        assert.equal(fields.get('csrf_token'), csrf);
+        assert.equal(fields.get('return_path'), '/all/auth-example#add-comment');
+    } finally { await page.close(); }
+}
+
 export async function runPublicAuthRegressions(browser, origin) {
+    await compactCommentIdentityRegression(browser, origin);
     await mobileViewportRegression(browser, origin);
     await deferredFocusRegression(browser, origin);
     const commentContext = await browser.newContext({colorScheme: 'dark'});
