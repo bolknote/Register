@@ -802,7 +802,10 @@
         syncSource(state, true);
     }
 
-    function leaveAddressOnSpace(state, event) {
+    function finishAddress(state, spaceEvent = null) {
+        completeTypedLink(state, spaceEvent);
+        if (spaceEvent?.defaultPrevented) return;
+
         const range = currentRange(state);
         if (!range?.collapsed) return;
         const address = rangeElement(range)?.closest('a, [data-comment-no-autolink]');
@@ -810,10 +813,10 @@
         const rest = range.cloneRange();
         rest.setEndAfter(address);
         if (rest.toString() !== '') return;
-        // Firefox can leave the caret inside a pasted link after redo. Keep
-        // the next words outside both the link and an explicitly unlinked span.
+        // Firefox can leave the caret inside a link after insertHTML or redo.
+        // Move out before the browser inserts the space or line break.
         setCaretBeside(address, true);
-        if (document.execCommand('insertHTML', false, '<span>&nbsp;</span>')) event.preventDefault();
+        if (spaceEvent && document.execCommand('insertHTML', false, '<span>&nbsp;</span>')) spaceEvent.preventDefault();
     }
 
     function handleKeydown(state, event) {
@@ -844,13 +847,13 @@
 
         if (event.key === 'Enter' && !event.altKey && !event.isComposing) {
             if (event.shiftKey) {
-                completeTypedLink(state);
+                finishAddress(state);
                 return;
             }
             if (handleQuotationParagraph(state, event)) {
                 return;
             }
-            completeTypedLink(state);
+            finishAddress(state);
             const range = currentRange(state);
             const rangeNode = range?.startContainer;
             const rangeElement = rangeNode instanceof Element ? rangeNode : rangeNode?.parentElement;
@@ -968,15 +971,14 @@
         surface.addEventListener('beforeinput', (event) => {
             if (event.isComposing || !event.cancelable) return;
             if (event.inputType === 'insertText' && event.data === ' ') {
-                leaveAddressOnSpace(state, event);
-                if (!event.defaultPrevented) completeTypedLink(state, event);
+                finishAddress(state, event);
             } else if (event.inputType === 'insertLineBreak') {
-                completeTypedLink(state);
+                finishAddress(state);
             }
             // A real keyboard's keydown already handled (or deliberately left)
             // Enter. Some WebKit versions also call Shift+Enter insertParagraph.
             if (event.inputType === 'insertParagraph' && !state.paragraphKeyDown) {
-                if (!handleQuotationParagraph(state, event)) completeTypedLink(state);
+                if (!handleQuotationParagraph(state, event)) finishAddress(state);
             }
         }, {signal: controller.signal});
         surface.addEventListener('paste', (event) => {

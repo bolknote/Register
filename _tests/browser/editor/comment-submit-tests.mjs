@@ -116,6 +116,20 @@ async function automaticLinkRegressions(browser, origin) {
         assert.deepEqual(await hrefs(), ['http://example.test/wiki/Topic_(part)', 'https://example.test/second']);
         assert.deepEqual(await links.allTextContents(), await hrefs());
         assert.equal((await editor.innerText()).replace(/\s+/gu, ' '), 'See (http://example.test/wiki/Topic_(part)). https://example.test/second Next');
+        for (const key of ['Enter', 'Shift+Enter']) {
+            await editor.fill('');
+            await paste(address);
+            await links.evaluate(link => getSelection().collapse(link.firstChild, link.firstChild.length));
+            await page.keyboard.press(key);
+            await page.keyboard.type('Next');
+            assert.deepEqual(await hrefs(), [address], key + ' after paste must end the link');
+            assert.deepEqual(await links.allTextContents(), [address]);
+            // WebKit can use a paragraph for Shift+Enter, which innerText
+            // separates with two newlines. Both words must be on their own line.
+            const text = (await editor.innerText()).trim();
+            if (key === 'Enter') assert.equal(text, address + '\nNext');
+            else assert.deepEqual(text.split(/\n{1,2}/u), [address, 'Next']);
+        }
         await editor.fill('Read ' + address);
         assert.match(await source.inputValue(), /<a href="https:\/\/example.test\/article\?a=1&amp;b=2#part" rel="nofollow ugc">/u,
             'A URL at the end of the comment needs no trailing space to be submitted');
