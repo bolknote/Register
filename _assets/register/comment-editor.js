@@ -802,15 +802,17 @@
         syncSource(state, true);
     }
 
-    function leaveUnlinkedText(state, event) {
+    function leaveAddressOnSpace(state, event) {
         const range = currentRange(state);
-        const unlinked = rangeElement(range)?.closest('[data-comment-no-autolink]');
-        if (!unlinked || !range.collapsed) return;
+        if (!range?.collapsed) return;
+        const address = rangeElement(range)?.closest('a, [data-comment-no-autolink]');
+        if (!address || (address.matches('a') && address.getAttribute('href') !== address.textContent)) return;
         const rest = range.cloneRange();
-        rest.setEndAfter(unlinked);
+        rest.setEndAfter(address);
         if (rest.toString() !== '') return;
-        // Browsers otherwise extend the span to everything typed after it.
-        setCaretBeside(unlinked, true);
+        // Firefox can leave the caret inside a pasted link after redo. Keep
+        // the next words outside both the link and an explicitly unlinked span.
+        setCaretBeside(address, true);
         if (document.execCommand('insertHTML', false, '<span>&nbsp;</span>')) event.preventDefault();
     }
 
@@ -966,7 +968,7 @@
         surface.addEventListener('beforeinput', (event) => {
             if (event.isComposing || !event.cancelable) return;
             if (event.inputType === 'insertText' && event.data === ' ') {
-                leaveUnlinkedText(state, event);
+                leaveAddressOnSpace(state, event);
                 if (!event.defaultPrevented) completeTypedLink(state, event);
             } else if (event.inputType === 'insertLineBreak') {
                 completeTypedLink(state);

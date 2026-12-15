@@ -78,6 +78,8 @@ async function automaticLinkRegressions(browser, origin) {
         assert.deepEqual(await hrefs(), [address]);
         await page.keyboard.type(' more');
         assert.equal(await links.textContent(), address, 'Typing after paste must stay outside the link');
+        assert.deepEqual(await hrefs(), [address]);
+        assert.equal((await editor.textContent()).replaceAll('\u00a0', ' '), address + ' more');
         const draft = await source.inputValue();
         await page.reload();
         assert.deepEqual(await hrefs(), [address]);
@@ -93,6 +95,10 @@ async function automaticLinkRegressions(browser, origin) {
         assert.deepEqual(await hrefs(), await links.allTextContents(), 'Undo keeps the address and destination in sync');
         await page.evaluate(() => document.execCommand('redo'));
         assert.deepEqual(await hrefs(), [address.replace('article', 'new-article')]);
+        await links.evaluate(link => getSelection().collapse(link.firstChild, link.firstChild.length));
+        await page.keyboard.type(' ending');
+        assert.deepEqual(await links.allTextContents(), [address.replace('article', 'new-article')]);
+        assert.equal((await editor.textContent()).replaceAll('\u00a0', ' '), address.replace('article', 'new-article') + ' ending more');
 
         await editor.fill('');
         await page.keyboard.type('Read https://example.test/one ');
