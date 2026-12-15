@@ -58,10 +58,16 @@ async function automaticLinkRegressions(browser, origin) {
             const data = new DataTransfer();
             data.setData('text/plain', text);
             if (html) data.setData('text/html', html);
-            surface.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData: data}));
+            const event = new Event('paste', {bubbles: true, cancelable: true});
+            Object.defineProperty(event, 'clipboardData', {value: data});
+            surface.dispatchEvent(event);
+            if (!event.defaultPrevented) throw new Error('Editor missed the paste event');
         }, {text, html});
         const address = 'https://example.test/article?a=1&b=2#part';
-        await editor.focus();
+        await editor.evaluate(surface => {
+            surface.focus();
+            getSelection().collapse(surface, 0);
+        });
         await paste(address);
         assert.deepEqual(await hrefs(), [address], 'Plain clipboard URLs become clickable immediately');
         assert.equal(await links.textContent(), address);

@@ -420,6 +420,7 @@ export async function runPublicAuthRegressions(browser, origin) {
             const request = page.waitForRequest(request => new URL(request.url()).pathname === `/auth/oauth/${provider}`);
             await page.locator('#public-auth-dialog').getByRole('button', {name: label, exact: true}).click();
             const actual = await request;
+            await page.waitForURL(`${origin}/auth/oauth/${provider}`);
             assert.equal(actual.method(), 'POST', 'A provider starts directly with the existing protected POST');
             assert.equal(new URL(actual.url()).search, '', 'The provider action is independent of the return path');
             const fields = new URLSearchParams(actual.postData());
