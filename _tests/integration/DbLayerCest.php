@@ -228,6 +228,7 @@ class DbLayerCest
             ->execute()
         ;
         $data   = $result->result();
+        $result->freeResult();
         $I->assertEquals('123', $data);
 
         $this->dbLayer->dropField($this->tableName, 'test_field2');
