@@ -79,6 +79,10 @@ async function runImageEdgeRegressions(browser, page) {
             await settle(page);
             const after = await geometry(page);
             assert.equal(after.paragraphs.at(-1).text, 'Text at image edge.', `${context}: typing belongs to a body paragraph`);
+            if (!startsAfterImage) {
+                assert.ok(before.proseGap > 0 && Math.abs(after.proseGap - before.proseGap) < 1,
+                    `${context}: newly typed prose must have the same picture gap as existing prose`);
+            }
             assert.equal(after.mediaCount, 1, `${context}: native editing must not clone the picture container`);
             assert.equal(after.caption, 'Original caption', `${context}: caption text survives`);
             assert.ok(Math.abs(after.captionGap - before.captionGap) < 1, `${context}: caption must not move away on body input`);
@@ -136,6 +140,43 @@ async function runParagraphSpacingRegression(page) {
     assert.equal(spacing[0].margin, spacing[1].margin, 'A trailing BR must not flatten paragraph spacing');
 }
 
+async function runNativeParagraphRegression(page) {
+    for (const [html, expected, offset] of [
+        ['', '<p>First</p><p>Second</p>'],
+        ['<div>First</div>', '<p>First</p><p>Second</p>'],
+        ['Firsttail', '<p>First</p><p>Secondtail</p>', 5],
+        ['Intro<br><em>First</em> end<p>Untouched</p>', '<p>Intro<br><em>First</em> end</p><p>Second</p><p>Untouched</p>'],
+    ]) {
+        await page.evaluate(({html, offset}) => {
+            const {body} = window.setupEditorWorkflow(html);
+            body.focus();
+            const node = body.querySelector('div')?.firstChild || body.querySelector('em')?.nextSibling || body.firstChild;
+            if (html) getSelection().collapse(node, offset ?? node.length);
+        }, {html, offset});
+        if (!html) await page.keyboard.type('First');
+        const before = await page.evaluate(() => document.activeElement.innerHTML);
+        await page.keyboard.press('Enter');
+        if (!html) {
+            await page.keyboard.press('ControlOrMeta+z');
+            assert.equal(await page.evaluate(() => document.activeElement.innerHTML), before,
+                'One Undo removes the native split and its paragraph wrapper together');
+            await page.keyboard.press('ControlOrMeta+Shift+z');
+        }
+        await page.keyboard.type('Second');
+        const layout = await page.evaluate(() => {
+            const body = document.activeElement;
+            const [a, b] = body.children;
+            return {
+                html: window.editorTest.editableBodyHtml(window.editorTest.editorStates.get(body.closest('article'))),
+                gap: b && b.getBoundingClientRect().top - a.getBoundingClientRect().bottom,
+                em: parseFloat(getComputedStyle(body).fontSize),
+            };
+        });
+        assert.equal(layout.html, expected);
+        assert.ok(Math.abs(layout.gap - layout.em) < 1, 'Enter uses the published paragraph gap: ' + layout.html);
+    }
+}
+
 function geometry(page) {
     return page.evaluate(() => {
         const state = window.mediaSpacingState;
@@ -145,6 +186,8 @@ function geometry(page) {
         if (!image || !caption) throw new Error(`${window.mediaSpacingCase || 'spacing'}: broken media: ${state.body.innerHTML}`);
         return {
             imageTop: image.getBoundingClientRect().top + scrollY,
+            proseGap: media.previousElementSibling
+                ? media.getBoundingClientRect().top - media.previousElementSibling.getBoundingClientRect().bottom : null,
             captionGap: caption.getBoundingClientRect().top - image.getBoundingClientRect().bottom,
             lineHeight: parseFloat(getComputedStyle(state.body).lineHeight),
             paragraphs: Array.from(state.body.querySelectorAll(':scope > p'), paragraph => ({
@@ -167,6 +210,7 @@ export async function runMediaSpacingRegressions(browser, origin) {
         await page.goto(origin + '/');
         await page.waitForFunction(() => window.setupEditorWorkflow && window.editorTest);
         await runParagraphSpacingRegression(page);
+        await runNativeParagraphRegression(page);
         for (const preceding of ['', '<p>First paragraph.</p><p>Second paragraph.</p>']) {
             for (const caption of ['', 'Saved caption']) {
                 await page.evaluate(({preceding, caption, image}) => {

@@ -342,7 +342,7 @@
                 )
             ) {
                 const paragraph = document.createElement('p');
-                paragraph.className = 'post-editor-body-paragraph';
+                paragraph.className = 'post-editor-body-paragraph post-editor-empty-paragraph';
                 paragraph.append(document.createElement('br'));
                 // A picture in a quote or list item needs an editable trailing line
                 // in that same container, even while its upload is noneditable.
@@ -594,6 +594,58 @@
             return null;
         }
 
+        function prepareParagraphSplit(body, selection, range) {
+            // In an empty contenteditable, typing starts as bare text. Native
+            // Enter only wraps the second half (and can pull the next block
+            // inside it). Give the browser one real paragraph to split instead.
+            if (!rangeIsInside(body, range)) return;
+            const inline = node => node?.nodeType === Node.TEXT_NODE || (node instanceof HTMLElement
+                && node.matches('a, abbr, b, br, cite, code, del, em, i, ins, kbd, mark, nobr, s, small, span, strong, sub, sup, tt, u')
+                && !node.matches('[contenteditable="false"]')
+                && !node.querySelector('img, picture, audio, video, iframe, [contenteditable="false"]'));
+            let first = range.startContainer;
+            if (first === body) {
+                const left = body.childNodes[range.startOffset - 1];
+                first = inline(left) ? left : body.childNodes[range.startOffset];
+            } else {
+                while (first.parentNode !== body) first = first.parentNode;
+            }
+            // Browsers also clone a plain DIV line as another gapless DIV.
+            // Leave authored containers, media, lists, quotes and code blocks alone.
+            const plainLine = first instanceof HTMLDivElement && !first.hasAttributes()
+                && Array.from(first.childNodes).every(inline);
+            if (!plainLine && !inline(first)) return;
+
+            const contents = document.createRange();
+            if (plainLine) {
+                contents.selectNodeContents(first);
+            } else {
+                let last = first;
+                while (inline(first.previousSibling)) first = first.previousSibling;
+                while (inline(last.nextSibling)) last = last.nextSibling;
+                contents.setStartBefore(first);
+                contents.setEndAfter(last);
+            }
+            if (!contents.isPointInRange(range.startContainer, range.startOffset)
+                || !contents.isPointInRange(range.endContainer, range.endOffset)) return;
+
+            // Moving nodes relocates a live selection to their former parent.
+            // Keep both text offsets and element-boundary offsets, including
+            // backwards selections, then let native Enter handle the edit.
+            const paragraph = document.createElement('p');
+            const point = (node, offset) => node === contents.startContainer
+                ? [paragraph, offset - contents.startOffset] : [node, offset];
+            const anchor = point(selection.anchorNode, selection.anchorOffset);
+            const focus = point(selection.focusNode, selection.focusOffset);
+            if (plainLine) {
+                paragraph.append(contents.extractContents());
+                first.replaceWith(paragraph);
+            } else {
+                contents.surroundContents(paragraph);
+            }
+            selection.setBaseAndExtent(...anchor, ...focus);
+        }
+
         function moveInsertionBeforeMediaBoundary(event) {
             if (!event.inputType.startsWith('insert')) {
                 return;
@@ -617,6 +669,10 @@
             const after = before ? null : mediaBoundaryAfterRange(body, selectedRange);
             const boundary = before || after;
             if (!boundary) {
+                if (event.inputType === 'insertParagraph' && target === body && !event.defaultPrevented
+                    && !event.isComposing && event.cancelable) {
+                    prepareParagraphSplit(body, selection, selectedRange);
+                }
                 return;
             }
 

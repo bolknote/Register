@@ -1093,14 +1093,10 @@ h2.preview,
     margin-bottom: 0;
 }
 
-/* A caret line immediately before media must not also add a picture gap. */
+/* Only an empty caret line supplies its own gap. Once filled, the paragraph
+ * keeps its editor typography but must use the same picture spacing as a post. */
 #content .post-card.is-editing > .post.body[data-post-inplace-body]
-    > p.post-editor-body-paragraph:has(+ .post-media-picture) {
-    margin-bottom: 0;
-}
-
-#content .post-card.is-editing > .post.body[data-post-inplace-body]
-    > :is(p.post-editor-body-paragraph, p.post-editor-empty-paragraph):not(.post-editor-collapsed-boundary-paragraph) + .post-media-picture {
+    > p.post-editor-empty-paragraph:not(.post-editor-collapsed-boundary-paragraph) + .post-media-picture {
     margin-top: 0;
 }
 

@@ -82,10 +82,10 @@ async function transferFiles(body, kinds, method = 'paste') {
     }, {kinds, method, png});
 }
 
-async function completeUpload(request, kind) {
+async function completeUpload(request, kind, id = 42) {
     assert.equal((await formData(request)).get('inplace_action'), 'media');
     await request.fulfill({json: {
-        success: true, action: 'media', kind, media_id: 42,
+        success: true, action: 'media', kind, media_id: id,
         url: kind === 'image' ? '/insertion.png' : '/insertion.wav', width: 160, height: 100, name: 'Clip',
     }});
 }
@@ -170,6 +170,31 @@ export async function runMediaInsertionAltRegressions(browser, origin) {
 }
 
 export async function runMediaInsertionCaretRegressions(browser, origin) {
+    await withEditor(browser, origin, '<p>Intro</p>', false, async ({page, body, requests}) => {
+        await selectText(body, 'Intro', 5);
+        await transferFiles(body, ['image']);
+        await completeUpload(await requests.next(), 'image');
+        await waitForMedia(page);
+        await page.keyboard.type('Between');
+        await transferFiles(body, ['image']);
+        const second = await requests.next();
+        const gap = () => page.locator('[data-post-inplace-body] > p + .post-media-picture').last().evaluate(picture => {
+            const text = picture.previousElementSibling;
+            if (text.textContent !== 'Between') throw new Error('Missing paragraph between images');
+            return picture.getBoundingClientRect().top - text.getBoundingClientRect().bottom;
+        });
+        const pending = await gap();
+        await completeUpload(second, 'image', 43);
+        await waitForMedia(page);
+        const uploaded = await gap();
+        await save(page, requests, [42, 43].map(media_id => ({media_id, url: '/insertion.png'})));
+        const published = await gap();
+        await page.getByRole('button', {name: 'Edit', exact: true}).click();
+        const reopened = await gap();
+        assert.ok(published > 0 && [pending, uploaded, reopened].every(value => Math.abs(value - published) < 1),
+            'Text between images keeps its reading gap throughout upload and save: '
+            + JSON.stringify({pending, uploaded, published, reopened}));
+    });
     for (const block of ['h2', 'quote', 'pre', 'list', 'nested-quote', 'paragraph']) {
         for (const offset of block === 'paragraph' ? [7] : [0, 7, 12]) {
             const html = block === 'pre' ? '<pre id="insertion-block"><code>Before after</code></pre>'
