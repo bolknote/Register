@@ -12,7 +12,7 @@ namespace Register\Content;
 /** SQL predicate shared by public post listings, links and individual pages. */
 final class PostVisibility
 {
-    /** @param literal-string $alias */
+    /** @param ''|'content_item' $alias */
     public static function forPostsAndPages(string $alias = ''): string
     {
         $prefix = $alias === '' ? '' : $alias . '.';
@@ -20,7 +20,7 @@ final class PostVisibility
         return '(' . self::condition($alias) . ' OR (' . $prefix . "content_type = 'page' AND " . $prefix . 'published = 1))';
     }
 
-    /** @param literal-string $alias */
+    /** @param ''|'p'|'c'|'content'|'content_item' $alias */
     public static function condition(string $alias = '', ?int $now = null): string
     {
         $prefix = $alias === '' ? '' : $alias . '.';

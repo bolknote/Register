@@ -172,8 +172,8 @@ final readonly class TelegramAvatarService
     }
 
     /**
-     * @param literal-string $alias
-     * @param literal-string $entity
+     * @param 'avatar'|'retry' $alias
+     * @param 'avatar'|'avatar_request' $entity
      */
     private function authorJoin(string $alias, string $entity): string
     {

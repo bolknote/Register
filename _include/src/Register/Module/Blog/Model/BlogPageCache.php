@@ -552,34 +552,32 @@ final class BlogPageCache implements StatefulServiceInterface
 
             return $cached;
         };
-        $attempt = 0;
-        do {
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
             $value = $cache->get($key, $build, 0.0);
             if ($value instanceof Response) {
-                $response = $value;
-                break;
+                return $this->markResponse($value, $key, $miss);
             }
 
             $version = $this->responseDependencyVersion($contentScoped, $value->dependencyScope(), $publicIdentity, $fragmentKey);
             if ($value->matchesDependencyVersion($version) && $value->isFreshAt(($this->clock)())) {
-                $response = $value->toResponse();
-                break;
+                return $this->markResponse($value->toResponse(), $key, $miss);
             }
 
-            if (++$attempt === 2) {
-                // A concurrent request won the slot again. Leave its entry intact.
-                $miss = true;
-                if ($publicIdentity !== null) {
-                    $this->expirePublicResponse();
-                }
-
-                $response = $factory();
-                break;
+            if ($attempt === 0) {
+                $cache->delete($key);
             }
+        }
 
-            $cache->delete($key);
-        } while (true);
+        // A concurrent request won the slot again. Leave its entry intact.
+        if ($publicIdentity !== null) {
+            $this->expirePublicResponse();
+        }
 
+        return $this->markResponse($factory(), $key, true);
+    }
+
+    private function markResponse(Response $response, string $key, bool $miss): Response
+    {
         $response->headers->set(PageCacheHeaders::STATUS, $miss ? 'miss' : 'hit');
         $response->headers->set(PageCacheHeaders::IDENTITY, hash('sha256', $key));
 

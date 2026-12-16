@@ -325,7 +325,7 @@ readonly class PostProvider
         return $this->commentRepository->count(ContentId::post($postId), $includeHidden);
     }
 
-    /** @param literal-string $alias */
+    /** @param ''|'p' $alias */
     private function visibilityCondition(?AuthenticatedPublicUser $editor, string $alias = ''): string
     {
         $prefix = $alias === '' ? '' : $alias . '.';

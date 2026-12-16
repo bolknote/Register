@@ -130,6 +130,23 @@ async function confirmationUrl() {
     return match[0];
 }
 
+async function returnToArticle(page, javaScriptEnabled) {
+    // Partial navigation starts an immediate comment refresh. Let that real
+    // request finish before the test navigates away again in WebKit.
+    const refresh = javaScriptEnabled && page.context().browser().browserType() === webkit
+        ? page.waitForResponse(response => new URL(response.url()).pathname === '/_live')
+        : null;
+    const [response] = await Promise.all([
+        refresh,
+        page.waitForURL(article),
+        page.getByRole('link', {name: 'Return to the article', exact: true}).click(),
+    ]);
+    if (response) {
+        assert.equal(response.status(), 200);
+        assert.equal(await response.finished(), null);
+    }
+}
+
 async function runGuestJourney(browser, javaScriptEnabled) {
     // Each guest journey is independent; rapid loopback tests must not hit the shared IP limit.
     database('DELETE FROM spam_rate_events');
@@ -204,7 +221,7 @@ async function runGuestJourney(browser, javaScriptEnabled) {
         await page.reload();
         assert.equal((await page.locator('.pending-comment-preview').textContent()).replace(/\s+/g, ' ').trim(), text);
         if (javaScriptEnabled) {
-            await Promise.all([page.waitForURL(article), page.getByRole('link', {name: 'Return to the article', exact: true}).click()]);
+            await returnToArticle(page, javaScriptEnabled);
             assert.equal((await editor.textContent()).replace(/\s+/g, ' ').trim(), text,
                 'Partial navigation restores the visible rich editor, not just its hidden textarea');
             await page.goto(waitingUrl);
@@ -236,7 +253,7 @@ async function runGuestJourney(browser, javaScriptEnabled) {
         assert.equal(comments.length, 1);
         assert.equal(comments[0].text, originalHtml, 'Confirmation stores every character of the original sanitized HTML');
         assert.equal(comments[0].shown, 0, 'A new guest is still held for normal moderation');
-        await Promise.all([page.waitForURL(article), page.getByRole('link', {name: 'Return to the article', exact: true}).click()]);
+        await returnToArticle(page, javaScriptEnabled);
         if (javaScriptEnabled) {
             await page.waitForFunction(key => localStorage.getItem(key) === null, storageKey);
             assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null,
@@ -300,7 +317,9 @@ async function runPasswordCommentJourney(browser, concurrent = false) {
         assert.equal(await page.locator('#comment-form .comment-editor-surface').textContent(), text);
         await password.locator('[name="pass"]').fill('editor-password');
         if (other) {
-            await page.route('**/auth/password', async route => {
+            // Hold the login request or its return navigation, whichever
+            // Playwright can intercept first with the site's service worker.
+            await page.route(url => url.pathname === '/auth/password' || url.searchParams.has('comment_send'), async route => {
                 await other.locator('#comment-form .comment-editor-surface').fill(otherText);
                 await route.continue();
             }, {times: 1});

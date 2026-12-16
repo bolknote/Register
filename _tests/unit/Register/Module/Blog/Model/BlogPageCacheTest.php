@@ -162,18 +162,18 @@ final class BlogPageCacheTest extends TestCase
             $writer->invalidateFirstPage();
         };
         $pool->beforeSave = $invalidate;
-        $reader->firstPage(static function () use (&$title): PostFeed {
+        $feed = $reader->firstPage(static function () use (&$title): PostFeed {
             return new PostFeed($title, null, null);
         });
-        self::assertNull($pool->beforeSave);
+        self::assertSame('after', $feed->html);
         self::assertSame('after', $reader->firstPage(static fn(): PostFeed => new PostFeed('after', null, null))->html);
 
         $title = 'before';
         $pool->beforeSave = $invalidate;
-        $reader->firstResponse('full_new_visitor', static function () use (&$title): Response {
+        $response = $reader->firstResponse('full_new_visitor', static function () use (&$title): Response {
             return new Response($title);
         });
-        self::assertNull($pool->beforeSave);
+        self::assertSame('after', $response->getContent());
         self::assertSame('after', $reader->firstResponse('full_new_visitor', static fn(): Response => new Response('after'))->getContent());
     }
 
@@ -795,27 +795,26 @@ final class BlogPageCacheTest extends TestCase
         $filesystem = new ArrayAdapter();
         $reader = new BlogPageCache($filesystem, hotCache: new ChainAdapter([new ArrayAdapter(), $filesystem]));
         $worker = new BlogPageCache($filesystem);
-        $title = 'before';
-        $feed = static function () use (&$title): PostFeed {
-            return new PostFeed($title, null, null);
-        };
-        $home = static fn(): Response => new Response($reader->firstPage($feed)->html);
-        self::assertSame('before', $reader->firstResponse('full_new_visitor', $home)->getContent());
-        $title = 'after';
+        $feed = static fn(string $title): PostFeed => $reader->firstPage(static fn(): PostFeed => new PostFeed($title, null, null));
+        $home = static fn(string $title): Response => $reader->firstResponse(
+            'full_new_visitor',
+            static fn(): Response => new Response($feed($title)->html),
+        );
+        self::assertSame('before', $home('before')->getContent());
         $worker->invalidateContentChange(ContentId::post(17));
-        self::assertSame('after', $reader->firstResponse('full_new_visitor', $home)->getContent());
-        self::assertSame('after', $reader->firstPage($feed)->html);
+        self::assertSame('after', $home('after')->getContent());
+        self::assertSame('after', $feed('unexpected rebuild')->html);
 
-        $page = static function () use (&$title): Response {
-            return new Response($title, headers: [ContentViewResponseProcessor::CONTENT_ID_HEADER => 'page:18']);
-        };
-        self::assertSame('after', $reader->contentResponse('full_bot', '/page', $page)->getContent());
-        $title = 'changed tags';
+        $page = static fn(string $text): Response => $reader->contentResponse(
+            'full_bot',
+            '/page',
+            static fn(): Response => new Response($text, headers: [ContentViewResponseProcessor::CONTENT_ID_HEADER => 'page:18']),
+        );
+        self::assertSame('after', $page('after')->getContent());
         $worker->invalidateContentChange(ContentId::post(17));
-        self::assertSame('changed tags', $reader->contentResponse('full_bot', '/page', $page)->getContent());
-        $title = 'changed layout';
+        self::assertSame('changed tags', $page('changed tags')->getContent());
         $worker->invalidateContentResponses();
-        self::assertSame('changed layout', $reader->contentResponse('full_bot', '/page', $page)->getContent());
+        self::assertSame('changed layout', $page('changed layout')->getContent());
     }
 
     public function testOnlyBoundedHotEntriesReachTheMemoryTier(): void
