@@ -42,6 +42,7 @@ async function prepareCommentForm(page, javaScriptEnabled) {
 }
 
 async function runReplyJourney(browser, javaScriptEnabled) {
+    console.log(`Checking reply E2E ${browser.browserType().name()}-${javaScriptEnabled ? 'js' : 'no-js'}`);
     const context = await browser.newContext({javaScriptEnabled, reducedMotion: 'reduce'});
     // Exclude cross-document animation timing from the no-JS form checks,
     // just as in the guest submission journey below.
@@ -51,6 +52,7 @@ async function runReplyJourney(browser, javaScriptEnabled) {
         await route.fulfill({response, body: await response.text() + '\n@view-transition { navigation: none; }'});
     });
     const page = await context.newPage();
+    page.setDefaultTimeout(15000);
     const parent = database('SELECT id FROM comments WHERE nick=?', [parentName])[0].id;
     const count = () => database('SELECT COUNT(*) AS count FROM comments')[0].count;
     const before = count();
@@ -64,17 +66,24 @@ async function runReplyJourney(browser, javaScriptEnabled) {
         assert.equal(await name.textContent(), parentName);
         assert.equal(await item.locator(':scope > .comment-userpic').innerText(), parentName.replace(' ', ''));
         assert.equal(await reply.getAttribute('data-reply-name'), parentName);
-        const fontLoaded = await name.evaluate(async el => {
-            const style = getComputedStyle(el.firstElementChild || el);
-            const fonts = await document.fonts.load(`${style.fontWeight} ${style.fontSize} ${style.fontFamily}`, el.textContent);
-            return fonts.length > 0;
+        // Poll from Node so a disabled page's script queue cannot stall the font check.
+        const fontLoaded = () => name.evaluate(el => {
+            const family = getComputedStyle(el.firstElementChild || el).fontFamily;
+            return family.includes('Noto Sans Cyrillic') && Array.from(document.fonts).some(font =>
+                font.family.includes('Noto Sans Cyrillic') && font.status === 'loaded');
         });
-        assert.ok(fontLoaded, 'A font supporting combining Cyrillic letters is available');
-        // Simulate ink spilling outside a glyph's advance, independently of the OS fonts.
-        const cleanDate = await date.screenshot();
-        await name.evaluate(el => { el.style.textShadow = '3em 0 red'; });
-        assert.ok(cleanDate.equals(await date.screenshot()), 'Nickname ink must not paint over the permalink');
-        await name.evaluate(el => { el.style.removeProperty('text-shadow'); });
+        const deadline = Date.now() + 5000;
+        while (!await fontLoaded()) {
+            assert.ok(Date.now() < deadline, 'A font supporting combining Cyrillic letters is available');
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        if (javaScriptEnabled) {
+            // Simulate ink spilling outside a glyph's advance once per engine.
+            const cleanDate = await date.screenshot();
+            await name.evaluate(el => { el.style.textShadow = '3em 0 red'; });
+            assert.ok(cleanDate.equals(await date.screenshot()), 'Nickname ink must not paint over the permalink');
+            await name.evaluate(el => { el.style.removeProperty('text-shadow'); });
+        }
         assert.equal(await page.locator('a.comment-reply').count(), 0);
         assert.equal(await reply.getAttribute('type'), 'submit');
         assert.equal(await reply.evaluate(button => getComputedStyle(button).minHeight), '0px', 'Reply is a compact text action');
