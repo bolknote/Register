@@ -3516,6 +3516,7 @@ h2.comment {
     display: grid;
     width: 40px;
     height: 40px;
+    overflow: clip;
     border-radius: 50%;
     place-items: center;
     background: var(--comment-userpic-background);
@@ -4003,7 +4004,24 @@ h2.comment {
     }
 }
 
+/* Noto Sans 2.015, Cyrillic subset with mark positioning. See fonts/OFL.txt. */
+@font-face {
+    font-family: "Noto Sans Cyrillic";
+    src: url("fonts/noto-sans-cyrillic-bold.woff2") format("woff2"), local("Geneva");
+    font-weight: 700;
+    font-display: swap;
+    unicode-range: U+0400-052F, U+1C80-1C88, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+
+.name-with-marks,
+.comment-item:has(> .comment-meta .name-with-marks) > .comment-form-block .comment-reply-target {
+    font-family: "Noto Sans Cyrillic", var(--ui-font);
+}
+
 .comment-name {
+    /* Allow ordinary overhang and focus rings, but keep ink clear of the date. */
+    clip-path: inset(-0.15em);
+    overflow-wrap: anywhere;
     color: var(--text-color);
     font-size: 15px;
     font-weight: 720;

@@ -2,6 +2,8 @@
 
 declare(strict_types = 1);
 
+use Register\Core\Helper\StringHelper;
+
 /** @var string $id */
 /** @var string $action */
 /** @var string $cancelReplyUrl */
@@ -55,13 +57,13 @@ if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser) 
     <h2 class="comment form" id="comment-form-title"><?php echo $trans('Post a comment'); ?></h2>
     <div class="comment-reply-context"<?php if ($parent_id === null): ?> hidden<?php endif; ?>>
         <span><?php echo $trans('Replying to'); ?>
-            <a class="comment-reply-target" href="<?php echo register_htmlencode($reply_target_url ?? ($reply_number > 0 ? '#' . $reply_number : '#comments-title')); ?>"><?php echo $reply_name !== '' ? register_htmlencode($reply_name) : '№&nbsp;' . $reply_number; ?></a>
+            <a class="comment-reply-target" href="<?php echo register_htmlencode($reply_target_url ?? ($reply_number > 0 ? '#' . $reply_number : '#comments-title')); ?>"><?php echo $reply_name !== '' ? StringHelper::nameHtml($reply_name) : '№&nbsp;' . $reply_number; ?></a>
         </span>
         <a class="comment-reply-cancel" href="<?php echo register_htmlencode($action); ?>"><?php echo $trans('Cancel reply'); ?></a>
     </div>
     <?php if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser): ?>
     <div class="comment-public-auth">
-        <span class="comment-public-auth-copy"><?php echo $trans('Commenting as'); ?> <strong><?php echo register_htmlencode($authenticatedUser->displayName()); ?></strong></span>
+        <span class="comment-public-auth-copy"><?php echo $trans('Commenting as'); ?> <strong><?php echo StringHelper::nameHtml($authenticatedUser->displayName()); ?></strong></span>
         <form class="comment-public-auth-logout public-auth-logout-form" method="post" action="<?php echo register_htmlencode($authLogoutUrl); ?>" data-public-auth-form="logout">
             <input type="hidden" name="csrf_token" value="<?php echo register_htmlencode($authenticatedUser->publicLogoutCsrfToken()); ?>">
             <input type="hidden" name="return_path" value="<?php echo register_htmlencode($commentReturnPath . '#add-comment'); ?>">

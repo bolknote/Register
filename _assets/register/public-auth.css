@@ -133,6 +133,7 @@
 
 .public-auth-avatar {
     display: grid;
+    overflow: clip;
     width: min(2.05rem, calc(var(--header-icon-size, 2.75rem) - 10px));
     height: min(2.05rem, calc(var(--header-icon-size, 2.75rem) - 10px));
     flex: 0 0 auto;

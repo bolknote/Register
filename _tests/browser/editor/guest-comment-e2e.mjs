@@ -20,6 +20,7 @@ const port = reservation.address().port;
 await new Promise(done => reservation.close(done));
 const origin = `http://127.0.0.1:${port}`;
 const article = origin + '/guest-comment-fixture';
+const parentName = 'Р\u2de4 З\u2de3';
 const mailLog = resolve(scratch, 'mail.jsonl');
 const dbFile = resolve(scratch, 'site.sqlite');
 const settings = resolve(scratch, 'settings.json');
@@ -50,13 +51,30 @@ async function runReplyJourney(browser, javaScriptEnabled) {
         await route.fulfill({response, body: await response.text() + '\n@view-transition { navigation: none; }'});
     });
     const page = await context.newPage();
-    const parent = database("SELECT id FROM comments WHERE nick='Reply fixture parent'")[0].id;
+    const parent = database('SELECT id FROM comments WHERE nick=?', [parentName])[0].id;
     const count = () => database('SELECT COUNT(*) AS count FROM comments')[0].count;
     const before = count();
     try {
         await page.goto(article);
         await prepareCommentForm(page, javaScriptEnabled);
         const reply = page.locator(`button.comment-reply[data-reply-comment="${parent}"]`);
+        const item = page.locator(`article[data-comment-id="${parent}"]`);
+        const name = item.locator(':scope > .comment-meta .comment-name');
+        const date = item.locator(':scope > .comment-meta .comment-permalink');
+        assert.equal(await name.textContent(), parentName);
+        assert.equal(await item.locator(':scope > .comment-userpic').innerText(), parentName.replace(' ', ''));
+        assert.equal(await reply.getAttribute('data-reply-name'), parentName);
+        const fontLoaded = await name.evaluate(async el => {
+            const style = getComputedStyle(el.firstElementChild || el);
+            const fonts = await document.fonts.load(`${style.fontWeight} ${style.fontSize} ${style.fontFamily}`, el.textContent);
+            return fonts.length > 0;
+        });
+        assert.ok(fontLoaded, 'A font supporting combining Cyrillic letters is available');
+        // Simulate ink spilling outside a glyph's advance, independently of the OS fonts.
+        const cleanDate = await date.screenshot();
+        await name.evaluate(el => { el.style.textShadow = '3em 0 red'; });
+        assert.ok(cleanDate.equals(await date.screenshot()), 'Nickname ink must not paint over the permalink');
+        await name.evaluate(el => { el.style.removeProperty('text-shadow'); });
         assert.equal(await page.locator('a.comment-reply').count(), 0);
         assert.equal(await reply.getAttribute('type'), 'submit');
         assert.equal(await reply.evaluate(button => getComputedStyle(button).minHeight), '0px', 'Reply is a compact text action');
@@ -66,8 +84,8 @@ async function runReplyJourney(browser, javaScriptEnabled) {
             assert.equal(await page.locator('#comment-form .comment-editor-surface').textContent(), 'Preserved reply draft');
         } else {
             await Promise.all([page.waitForNavigation(), reply.click()]);
-            assert.equal(await page.locator('.comment-reply-target').textContent(), 'Reply fixture parent');
         }
+        assert.equal(await page.locator('.comment-reply-target').textContent(), parentName);
         assert.equal(await page.locator('.comment-parent-id').inputValue(), String(parent));
         assert.equal(new URL(page.url()).search, '', 'Reply selection never creates query URLs');
         assert.equal(count(), before, 'Selecting a reply is read-only');
@@ -294,7 +312,7 @@ try {
     }
     database("INSERT INTO content (content_type,parent_id,slug_scope,title,excerpt,body,created_at,published_at,updated_at,revision,sort_order,published,featured,comments_enabled,slug,template) VALUES ('page',?,'root','Guest comment fixture','','<p>Page text</p>',?,?,?,1,0,1,0,1,'guest-comment-fixture','site.php')", [pageId, ...Array(3).fill(Math.floor(Date.now() / 1000))]);
     const fixturePage = database("SELECT id FROM content WHERE slug='guest-comment-fixture'")[0].id;
-    database("INSERT INTO comments (content_type,content_id,time,nick,email,text,shown) VALUES ('page',?,?,'Reply fixture parent','','Visible reply parent',1)", [fixturePage, Math.floor(Date.now() / 1000)]);
+    database("INSERT INTO comments (content_type,content_id,time,nick,email,text,shown) VALUES ('page',?,?,?,'','Visible reply parent',1)", [fixturePage, Math.floor(Date.now() / 1000), parentName]);
     try { await unlink(resolve(scratch, 'cache/register_config.php')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     const quote = argument => "'" + argument.replace(/'/g, "'\\''") + "'";
     const sendmail = [php, resolve(directory, 'e2e-mail.php'), mailLog].map(quote).join(' ');

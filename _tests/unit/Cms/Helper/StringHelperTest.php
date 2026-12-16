@@ -28,8 +28,20 @@ final class StringHelperTest extends Unit
         yield 'full name' => ['Евгений Степанищев', 'ЕС'];
         yield 'legacy domain qualifier' => ['Евгений Степанищев (bolknote.ru)', 'ЕС'];
         yield 'punctuation' => ['anna-maria petrova', 'AP'];
+        yield 'combining letters in initials' => ["р\u{2DE4} з\u{2DE3}", "Р\u{2DE4}З\u{2DE3}"];
+        yield 'accent within a word' => ["Ma\u{0301}ria", 'M'];
+        yield 'accent on the initial' => ["e\u{0301}mile Zola", "E\u{0301}Z"];
         yield 'empty' => ['  ', '?'];
         yield 'symbols only' => ['🐈', '?'];
+    }
+
+    public function testNameHtmlKeepsCombiningMarksWithLettersAndEscapesText(): void
+    {
+        self::assertSame('Иван &amp; María', StringHelper::nameHtml('Иван & María'));
+        self::assertSame(
+            '<span class="name-with-marks">' . "e\u{0301} &lt;Z&gt;</span>",
+            StringHelper::nameHtml("e\u{0301} <Z>"),
+        );
     }
 
     public function testStablePaletteIndex(): void

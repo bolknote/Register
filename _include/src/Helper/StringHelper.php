@@ -12,6 +12,16 @@ namespace Register\Core\Helper;
 
 class StringHelper
 {
+    public static function nameHtml(string $name): string
+    {
+        $escaped = register_htmlencode($name);
+
+        // Keep base letters and combining marks together for font shaping.
+        return preg_match('/\p{L}\p{M}/u', $name) === 1
+            ? '<span class="name-with-marks">' . $escaped . '</span>'
+            : $escaped;
+    }
+
     public static function nameInitials(string $name): string
     {
         $name = trim($name);
@@ -24,7 +34,8 @@ class StringHelper
             $name = $nameWithoutQualifier;
         }
 
-        $matchCount = preg_match_all('/[\p{L}\p{N}]+/u', $name, $matches);
+        // Capture the first letter with its marks, then consume the rest of the word.
+        $matchCount = preg_match_all('/([\p{L}\p{N}]\p{M}*)[\p{L}\p{N}\p{M}]*/u', $name, $matches);
         if ($matchCount === false) {
             throw new \RuntimeException('Invalid initials pattern.');
         }
@@ -33,14 +44,13 @@ class StringHelper
             return '?';
         }
 
-        $parts = $matches[0];
-
-        $initials = [mb_substr($parts[0], 0, 1)];
-        if (\count($parts) > 1) {
-            $initials[] = mb_substr($parts[array_key_last($parts)], 0, 1);
+        $letters = $matches[1];
+        $initials = $letters[0];
+        if ($matchCount > 1) {
+            $initials .= $letters[$matchCount - 1];
         }
 
-        return mb_strtoupper(implode('', $initials));
+        return mb_strtoupper($initials);
     }
 
     public static function stablePaletteIndex(string $value, int $paletteSize): int

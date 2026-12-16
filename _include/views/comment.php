@@ -2,6 +2,8 @@
 
 declare(strict_types = 1);
 
+use Register\Core\Helper\StringHelper;
+
 /**
  * @var callable $trans
  * @var callable $dateAndTime
@@ -27,16 +29,15 @@ declare(strict_types = 1);
  * @var string|null $presentation_source_label
  */
 
-$encodedNick = register_htmlencode($nick);
-$name        = $encodedNick;
+$name = StringHelper::nameHtml($nick);
 $isPreview = $is_preview ?? false;
 $userpicUrl = $userpic_url ?? null;
 $moderationState = $moderation_state ?? 'visible';
 $moderationData  = $moderation ?? null;
 $isDeleted      = $moderationState === 'deleted';
 $hasUserpic     = !$isDeleted;
-$avatarInitials = $userpicUrl === null ? \Register\Core\Helper\StringHelper::nameInitials($nick) : '';
-$avatarColor    = $userpicUrl === null ? \Register\Core\Helper\StringHelper::stablePaletteIndex($nick, 24) : 0;
+$avatarInitials = $userpicUrl === null ? StringHelper::nameInitials($nick) : '';
+$avatarColor    = $userpicUrl === null ? StringHelper::stablePaletteIndex($nick, 24) : 0;
 $reactionSummary = $reaction_summary ?? [];
 $authorUrl       = $presentation_author_url ?? null;
 $sourceUrl       = $presentation_source_url ?? null;
@@ -170,7 +171,7 @@ $moderationMenuId = 'comment-tools-menu-' . $id;
         <?php if ($userpicUrl !== null): ?>
         <img src="<?php echo register_htmlencode($userpicUrl); ?>" alt="" width="40" height="40" loading="lazy" decoding="async">
         <?php else: ?>
-        <span class="comment-userpic-fallback comment-userpic-color-<?php echo $avatarColor; ?>"><?php echo register_htmlencode($avatarInitials); ?></span>
+        <span class="comment-userpic-fallback comment-userpic-color-<?php echo $avatarColor; ?>"><?php echo StringHelper::nameHtml($avatarInitials); ?></span>
         <?php endif; ?>
     </div>
     <header class="comment-meta">
@@ -193,7 +194,7 @@ $moderationMenuId = 'comment-tools-menu-' . $id;
     </header>
     <div class="comment-body">
         <?php if ($show_addressee && $parent !== null && $parent['nick'] !== ''): ?>
-            <a class="comment-addressee" href="#<?php echo $parent['i']; ?>"><?php echo register_htmlencode($parent['nick']); ?>,</a>
+            <a class="comment-addressee" href="#<?php echo $parent['i']; ?>"><?php echo StringHelper::nameHtml($parent['nick']); ?>,</a>
         <?php endif; ?>
         <?php
         echo \Register\Core\Comment\CommentHtml::render($text, $trans('Wrote'), [
@@ -220,7 +221,7 @@ $moderationMenuId = 'comment-tools-menu-' . $id;
             <button class="comment-reply" type="submit" name="comment_reply" value="<?php echo $id; ?>"
                data-reply-comment="<?php echo $id; ?>"
                data-reply-number="<?php echo $i; ?>"
-               data-reply-name="<?php echo $encodedNick; ?>"<?php if ($moderationState !== 'visible'): ?> hidden aria-disabled="true" tabindex="-1"<?php endif; ?>><?php echo $trans('Reply'); ?></button>
+               data-reply-name="<?php echo register_htmlencode($nick); ?>"<?php if ($moderationState !== 'visible'): ?> hidden aria-disabled="true" tabindex="-1"<?php endif; ?>><?php echo $trans('Reply'); ?></button>
             </form>
             <?php endif; ?>
             <?php if ($sourceUrl !== null && $sourceLabel !== ''): ?>

@@ -2,6 +2,8 @@
 
 declare(strict_types = 1);
 
+use Register\Core\Helper\StringHelper;
+
 /** @var callable $trans */
 /** @var \Register\Core\Model\AuthenticatedPublicUser|null $user */
 /** @var int $unread */
@@ -15,7 +17,7 @@ declare(strict_types = 1);
 
 $displayName = $user?->displayName() ?? '';
 $initials = $user instanceof \Register\Core\Model\AuthenticatedPublicUser
-    ? \Register\Core\Helper\StringHelper::nameInitials($displayName)
+    ? StringHelper::nameInitials($displayName)
     : '';
 ?>
 <div class="public-auth-account"<?php if ($live_region !== null): ?> data-live-region="<?php echo register_htmlencode($live_region); ?>"<?php endif; ?>>
@@ -33,12 +35,12 @@ $initials = $user instanceof \Register\Core\Model\AuthenticatedPublicUser
     <?php endif; ?>
     <details class="public-auth-user-menu">
         <summary aria-label="<?php echo register_htmlencode($trans('Account menu')); ?>">
-            <span class="public-auth-avatar" aria-hidden="true"><?php echo register_htmlencode($initials); ?></span>
+            <span class="public-auth-avatar" aria-hidden="true"><?php echo StringHelper::nameHtml($initials); ?></span>
             <svg class="public-auth-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"></path></svg>
         </summary>
         <div class="public-auth-menu-popover">
             <div class="public-auth-menu-identity">
-                <strong><?php echo register_htmlencode($displayName); ?></strong>
+                <strong><?php echo StringHelper::nameHtml($displayName); ?></strong>
                 <?php if ($user->email !== ''): ?><span><?php echo register_htmlencode($user->email); ?></span><?php endif; ?>
             </div>
             <?php if ($user->isAdministrator): ?>
