@@ -1026,6 +1026,7 @@
                 closeLinkPanel(state, false);
             }
         }, {signal: controller.signal});
+        root.dispatchEvent(new CustomEvent('register:comment-editor-ready', {bubbles: true}));
     }
 
     function enhance(root) {

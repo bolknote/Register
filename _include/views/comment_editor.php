@@ -7,9 +7,11 @@ declare(strict_types = 1);
 /** @var string|null $editorName */
 /** @var string $editorValue */
 /** @var int|null $editorRows */
+/** @var bool|null $isReply */
 
 $editorRows ??= 9;
 $editorName ??= 'text';
+$replyEditor = $editorId === 'comment-text' && ($isReply ?? false);
 $editorHtml = \Register\Core\Comment\CommentHtml::editorHtml($editorValue, $trans('Wrote'), [
     'attachment' => $trans('Telegram attachment unavailable'),
     'photo' => $trans('Telegram image unavailable'),
@@ -33,6 +35,10 @@ $editorHtml = \Register\Core\Comment\CommentHtml::editorHtml($editorValue, $tran
         <button type="button" data-comment-command="insertOrderedList" title="<?php echo register_htmlencode($trans('Numbered list')); ?>" aria-label="<?php echo register_htmlencode($trans('Numbered list')); ?>">1≡</button>
         <span class="comment-editor-toolbar-separator" aria-hidden="true"></span>
         <button type="button" data-comment-command="removeFormat" title="<?php echo register_htmlencode($trans('Clear formatting')); ?>" aria-label="<?php echo register_htmlencode($trans('Clear formatting')); ?>">Tx</button>
+        <?php if ($editorId === 'comment-text'): ?>
+        <button type="button" class="comment-formatting-toggle" aria-controls="comment-formatting" aria-expanded="false"
+                title="<?php echo register_htmlencode($trans('Formatting help')); ?>" aria-label="<?php echo register_htmlencode($trans('Formatting help')); ?>" hidden>?</button>
+        <?php endif; ?>
     </div>
     <div class="comment-editor-link-panel" data-comment-link-panel hidden>
         <label>
@@ -50,8 +56,12 @@ $editorHtml = \Register\Core\Comment\CommentHtml::editorHtml($editorValue, $tran
         id="<?php echo register_htmlencode($editorId); ?>-editor"
         role="textbox"
         aria-multiline="true"
-        aria-labelledby="<?php echo register_htmlencode($editorId); ?>-label"
-        data-placeholder="<?php echo register_htmlencode($trans('Comment editor placeholder')); ?>"
+        aria-labelledby="<?php echo $replyEditor ? 'comment-reply-title' : register_htmlencode($editorId) . '-label'; ?>"
+        data-placeholder="<?php echo register_htmlencode($trans($replyEditor ? 'Reply editor placeholder' : 'Comment editor placeholder')); ?>"
+        <?php if ($editorId === 'comment-text'): ?>
+        data-comment-placeholder="<?php echo register_htmlencode($trans('Comment editor placeholder')); ?>"
+        data-reply-placeholder="<?php echo register_htmlencode($trans('Reply editor placeholder')); ?>"
+        <?php endif; ?>
         contenteditable="true"
         spellcheck="true"
         hidden
@@ -61,6 +71,10 @@ $editorHtml = \Register\Core\Comment\CommentHtml::editorHtml($editorValue, $tran
         id="<?php echo register_htmlencode($editorId); ?>"
         cols="50"
         rows="<?php echo $editorRows; ?>"
+        <?php if ($replyEditor): ?>
+        aria-labelledby="comment-reply-title"
+        placeholder="<?php echo register_htmlencode($trans('Reply editor placeholder')); ?>"
+        <?php endif; ?>
         name="<?php echo register_htmlencode($editorName); ?>"
         maxlength="65535"
     ><?php echo register_htmlencode($editorHtml); ?></textarea>

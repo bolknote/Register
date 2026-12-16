@@ -47,6 +47,103 @@ async function routeArticle(page, path, fragment) {
     }));
 }
 
+async function compactReplyRegressions(browser, origin) {
+    await withPage(browser, async page => {
+        const html = await (await page.request.get(fixtureUrl(origin) + '&user=Reader')).text();
+        const comment = (id, number, name, extra = '') => `
+            <article id="${number}" class="comment-item has-userpic depth-0" data-comment-id="${id}">
+                <div class="comment-body"><p>Parent comment</p></div>
+                <div class="comment-actions">
+                    <form class="comment-reply-form" method="post">
+                        <button class="comment-reply" type="submit" data-reply-comment="${id}"
+                            data-reply-number="${number}" data-reply-name="${name}">Reply</button>
+                    </form>${extra}
+                </div>
+            </article>`;
+        // The editor may initialise after the draft has already been restored.
+        const body = html.replace('</head>', '<link rel="stylesheet" href="/comment-editor.css">'
+            + '<script src="/comment-flow.js" defer></script><script src="/comment-editor.js" defer></script></head>')
+            .replace('<label>Draft', '<div class="comment-thread">' + comment(12, 7, 'Recipient')
+                + comment(13, 8, 'Long'.repeat(12), '<a class="comment-source" href="#8">Source</a>') + '</div><label>Draft');
+        await page.route(url => url.pathname === '/all/auth-example', route => route.fulfill({contentType: 'text/html', body}));
+        await page.goto(origin + '/all/auth-example');
+        const first = page.locator('[data-reply-comment="12"]');
+        const second = page.locator('[data-reply-comment="13"]');
+        const editor = page.locator('#comment-text-editor');
+        const send = page.locator('.comment-submit');
+        const help = page.locator('.comment-formatting-toggle');
+        const ordinary = async () => {
+            assert.equal(await page.locator('#comment-form-title').isVisible(), true);
+            assert.equal(await page.locator('#comment-text-label').evaluate(label => label.offsetWidth > 1), true);
+            assert.equal(await page.locator('.comment-formatting summary').isVisible(), true);
+            assert.equal(await help.isVisible(), false);
+            assert.equal(await send.inputValue(), 'Отправить комментарий');
+            assert.equal(await editor.getAttribute('data-placeholder'), 'Напишите комментарий…');
+            assert.equal(await page.locator('.comment-parent-id').inputValue(), '');
+        };
+        await ordinary();
+        await first.click();
+        assert.equal(await page.locator('[data-comment-id="12"] > #add-comment[data-replying]').count(), 1);
+        assert.equal(await first.isVisible(), false);
+        assert.equal(await second.isVisible(), true);
+        assert.equal(await page.locator('#comment-form-title').isVisible(), false);
+        assert.equal(await page.locator('#comment-text-label').evaluate(label => label.offsetWidth), 1);
+        assert.equal(await page.locator('.comment-reply-target').getAttribute('href'), '#7');
+        assert.equal(await page.locator('.comment-reply-target').textContent(), 'Recipient');
+        assert.equal(await page.locator('.comment-reply-cancel').textContent(), 'Отменить ответ');
+        assert.equal(await editor.evaluate(el => document.activeElement === el), true);
+        assert.equal(await editor.getAttribute('aria-labelledby'), 'comment-reply-title');
+        assert.equal(await editor.getAttribute('data-placeholder'), 'Напишите ответ…');
+        assert.equal(await send.inputValue(), 'Ответить');
+        const context = await page.locator('.comment-reply-context').boundingBox();
+        const identity = await page.locator('.comment-public-auth').boundingBox();
+        assert.ok(Math.abs(context.y - identity.y) < 6, 'The reply and identity share a line on desktop');
+        await editor.fill('A reply draft');
+        await help.click();
+        assert.equal(await page.locator('.comment-syntax kbd').first().isVisible(), true);
+        assert.equal(await help.getAttribute('aria-expanded'), 'true');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.locator('.comment-formatting').isVisible(), false);
+        await second.click();
+        assert.equal(await first.isVisible(), true);
+        assert.equal(await second.isVisible(), false);
+        assert.equal(await page.locator('.comment-source').isVisible(), true);
+        for (const width of [393, 320]) {
+            await page.setViewportSize({width, height: 700});
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            const toolbar = await page.locator('.comment-editor-toolbar').boundingBox();
+            assert.ok(toolbar.height < 60, 'All reply tools fit in a single row');
+        }
+        await page.reload();
+        assert.equal(await page.locator('[data-comment-id="13"] > #add-comment[data-replying]').count(), 1);
+        assert.equal(await page.locator('.comment-reply-target').getAttribute('href'), '#8');
+        assert.equal(await help.isVisible(), true);
+        await page.locator('.comment-reply-cancel').click();
+        assert.equal(await editor.textContent(), 'A reply draft');
+        assert.equal(await page.locator('.comment-thread #add-comment').count(), 0);
+        await ordinary();
+        await page.reload();
+        await ordinary();
+        assert.equal(await editor.textContent(), 'A reply draft');
+
+        await first.click();
+        await page.route('**/moderate', route => route.fulfill({json: {success: true, action: 'delete', undo_token: 'fixture'}}));
+        await page.evaluate(() => {
+            document.head.insertAdjacentHTML('beforeend', '<meta name="register-live-updates" content="">');
+            const parent = document.querySelector('[data-comment-id="12"]');
+            parent.insertAdjacentHTML('afterbegin', '<form method="post" class="comment-moderation-action" action="/moderate">'
+                + '<button type="submit">Delete</button></form>');
+            window.RegisterCommentUndo = {remember() {}};
+            window.commentFlowTest.initCommentModeration(parent);
+        });
+        await page.locator('.comment-moderation-action button').click();
+        await page.locator('article.is-deleted').waitFor({state: 'attached'});
+        await ordinary();
+        assert.equal(await editor.textContent(), 'A reply draft', 'Removing a parent must not delete the reply editor');
+        assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).parent, draftKey), '');
+    });
+}
+
 async function automaticLinkRegressions(browser, origin) {
     await withPage(browser, async page => {
         await openRichFixture(page, origin);
@@ -243,6 +340,10 @@ async function richDraftRegressions(browser, origin) {
             await editor.waitFor({state: 'visible'});
             assert.deepEqual(await fields(), expected, 'History-cache restoration retains subscription, identity, text and addressee');
         }
+        await page.locator('.comment-reply-cancel').click();
+        assert.equal(await page.locator('#auth-draft').evaluate(node =>
+            !!(node.compareDocumentPosition(document.querySelector('#add-comment')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+        assert.equal((await fields()).text, expected.text);
     });
 
     await withPage(browser, async page => {
@@ -452,6 +553,22 @@ async function dialogFallbackRegressions(browser, origin) {
 }
 
 async function deferredFormRegressions(browser, origin) {
+    await withPage(browser, async page => {
+        const html = await (await page.request.get(fixtureUrl(origin))).text();
+        const cached = richFixtureHtml(await (await page.request.get(fixtureUrl(origin) + '&deferred=1')).text());
+        await page.route('**/public-auth.html?*', route => route.fulfill({contentType: 'text/html', body: cached}));
+        let release;
+        const paused = new Promise(resolve => { release = resolve; });
+        await page.route('**/all/auth-example?comment_form=1', async route => {
+            await paused;
+            await route.fulfill({contentType: 'text/html', headers: {'X-Register-Comment-Form': '1'}, body: html});
+        });
+        await page.goto(fixtureUrl(origin) + '&deferred=1');
+        try { await page.locator('.comment-reply').click(); } finally { release(); }
+        await page.locator('.comment-actions + #add-comment[data-replying]').waitFor();
+        assert.equal(await page.locator('.comment-parent-id').inputValue(), '12', 'An early click survives private form loading');
+    });
+
     for (const prefix of ['', '/?', '/index.php?']) {
         await withPage(browser, async page => {
             const html = await (await page.request.get(fixtureUrl(origin, prefix))).text();
@@ -573,6 +690,7 @@ async function deferredFormRegressions(browser, origin) {
 }
 
 export async function runCommentSubmissionRegressions(browser, origin) {
+    await compactReplyRegressions(browser, origin);
     await automaticLinkRegressions(browser, origin);
     await deferredFormRegressions(browser, origin);
     await richDraftRegressions(browser, origin);

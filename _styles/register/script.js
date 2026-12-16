@@ -183,118 +183,6 @@
         }, false);
     }
 
-    function initCommentReplies(root) {
-        root = root || document;
-        var block = document.querySelector('.comment-form-block');
-        var form = document.getElementById('comment-form');
-        if (!block || !form) {
-            return;
-        }
-
-        var parentField = form.querySelector('.comment-parent-id');
-        var numberField = form.querySelector('.comment-reply-number');
-        var nameField = form.querySelector('.comment-reply-name');
-        var textField = form.querySelector('.comment-editor-source');
-        var context = block.querySelector('.comment-reply-context');
-        var contextTarget = block.querySelector('.comment-reply-target');
-        var cancelButton = block.querySelector('.comment-reply-cancel');
-        var originLink = block.querySelector('.comment-form-origin');
-        if (!parentField || !numberField || !nameField || !context || !contextTarget || !cancelButton || !originLink) {
-            return;
-        }
-
-        var originParent = block.parentNode;
-        var originNextSibling = block.nextSibling;
-
-        function restoreOrigin() {
-            if (originNextSibling && originNextSibling.parentNode === originParent) {
-                originParent.insertBefore(block, originNextSibling);
-            } else {
-                originParent.appendChild(block);
-            }
-        }
-
-        function setReply(link, focusText) {
-            var commentId = link.getAttribute('data-reply-comment') || '';
-            var number = link.getAttribute('data-reply-number') || '';
-            var name = link.getAttribute('data-reply-name') || '';
-            var actions = link.closest('.comment-actions');
-
-            parentField.value = commentId;
-            numberField.value = number;
-            nameField.value = name;
-            form.dispatchEvent(new Event('change', {bubbles: true}));
-            contextTarget.textContent = name || ('№ ' + number);
-            contextTarget.href = '#' + number;
-            context.hidden = false;
-
-            if (actions) {
-                actions.insertAdjacentElement('afterend', block);
-            }
-
-            try {
-                window.history.replaceState(window.history.state, '', originLink.href);
-            } catch (error) {
-                // Replying still works if the browser disallows History API updates.
-            }
-
-            if (focusText && textField) {
-                if (!window.RegisterCommentEditor?.focus(form)) {
-                    textField.focus();
-                }
-            }
-        }
-
-        root.querySelectorAll('.comment-reply').forEach(function (link) {
-            if (link.dataset.commentReplyBound === '1') {
-                return;
-            }
-            link.dataset.commentReplyBound = '1';
-            link.addEventListener('click', function (event) {
-                if (link.hidden || link.closest('[aria-busy="true"]')) {
-                    event.preventDefault();
-                    return;
-                }
-
-                event.preventDefault();
-                setReply(link, true);
-            }, false);
-        });
-
-        if (cancelButton.dataset.commentReplyBound !== '1') {
-            cancelButton.dataset.commentReplyBound = '1';
-            cancelButton.addEventListener('click', function (event) {
-                event.preventDefault();
-                parentField.value = '';
-                numberField.value = '0';
-                nameField.value = '';
-                form.dispatchEvent(new Event('change', {bubbles: true}));
-                context.hidden = true;
-                restoreOrigin();
-
-                try {
-                    window.history.replaceState(null, '', originLink.href);
-                } catch (error) {
-                    // The form has already returned to its original place.
-                }
-                document.dispatchEvent(new CustomEvent('register:live-unlock'));
-            }, false);
-        }
-
-        if (parentField.value) {
-            var activeReply = document.querySelector('.comment-reply[data-reply-comment="' + parentField.value + '"]');
-            if (activeReply && !activeReply.hidden) {
-                setReply(activeReply, false);
-            } else if (activeReply) {
-                parentField.value = '';
-                numberField.value = '0';
-                nameField.value = '';
-                context.hidden = true;
-                restoreOrigin();
-            }
-        }
-    }
-
     function closeCommentToolsMenu(tools, restoreFocus) {
         if (!(tools instanceof Element)) {
             return;
@@ -552,6 +440,10 @@
                         return payload;
                     });
                 }).then(function (payload) {
+                    if (item && ['delete', 'hide', 'spam'].includes(payload.action)) {
+                        // Keep the draft outside a comment that is about to disappear.
+                        window.RegisterCommentSubmission?.detachReply(item, payload.action === 'spam');
+                    }
                     if (payload.undo_token && window.RegisterCommentUndo) {
                         var undoData = Object.fromEntries(new FormData(form));
                         undoData.moderation_action = 'restore';
@@ -727,7 +619,6 @@
     }, false);
 
     document.addEventListener('DOMContentLoaded', function () {
-        initCommentReplies();
         initCommentModeration();
         initCommentStorage();
         initKeyboardNavigation();
@@ -739,7 +630,6 @@
             return;
         }
 
-        initCommentReplies(root);
         initCommentModeration(root);
         initCommentStorage();
         initCspSafeInteractions();

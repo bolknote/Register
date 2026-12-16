@@ -61,12 +61,20 @@ class CommentCest
 
         $I->amOnPage('/thread-test');
         $I->seeElement('form.comment-reply-form[method="post"] button.comment-reply[type="submit"]');
+        $I->dontSeeElement('#add-comment[data-replying]');
         $I->dontSeeElement('a.comment-reply');
         $I->assertSame((string)$parentId, $I->grabAttributeFrom('button.comment-reply', 'value'));
 
         $I->sendPost('https://localhost/thread-test', ['comment_reply' => (string)$parentId, 'reply_number' => '1']);
         $I->seeResponseCodeIs(200);
         $I->seeElement('#comment-form');
+        $I->seeElement('#add-comment[data-replying][aria-labelledby="comment-reply-title"]');
+        $I->seeElement('#comment-form-title[hidden]');
+        $I->seeElement('.comment-reply-target[href$="/thread-test#1"]');
+        $I->see('Cancel reply', '.comment-reply-cancel');
+        $I->seeElement('#comment-text[placeholder="Write a reply…"][aria-labelledby="comment-reply-title"]');
+        $I->seeElement('.comment-submit[value="Reply"]');
+        $I->seeElement('.comment-formatting summary');
         $I->see('Reply recipient', '.comment-reply-context');
         $I->assertSame((string)$parentId, $I->grabAttributeFrom('.comment-parent-id', 'value'));
         $I->assertSame('1', $I->grabAttributeFrom('.comment-reply-number', 'value'));

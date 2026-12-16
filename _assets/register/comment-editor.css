@@ -11,6 +11,62 @@
     margin-bottom: 1rem;
 }
 
+.comment-form-block[data-replying] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.55rem 1rem;
+}
+
+.comment-form-block[data-replying] > .comment-reply-context,
+.comment-form-block[data-replying] > .comment-public-auth {
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+}
+
+.comment-form-block[data-replying] > .comment-reply-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.comment-form-block[data-replying] > #comment-form {
+    flex: 1 0 100%;
+    min-width: 0;
+    margin: 0;
+}
+
+.comment-form-block[data-replying] .comment-text-input,
+.comment-form-block[data-replying] .comment-options {
+    margin-bottom: 0.75rem;
+}
+
+.comment-form-block[data-replying] .comment-authenticated-identity[hidden] {
+    display: none;
+}
+
+.comment-form-block[data-replying] .comment-editor {
+    container: reply-editor / inline-size;
+}
+
+.comment-form-block[data-replying] .comment-editor-surface,
+.comment-form-block[data-replying] .comment-editor-source {
+    min-height: 6rem;
+}
+
+.comment-form-block[data-replying] .input.buttons {
+    margin-top: 0;
+}
+
+.comment-actions:has(+ .comment-form-block[data-replying]) :is(.comment-reply-form, .comment-reply),
+.comment-actions:has(+ .comment-form-block[data-replying]):not(:has(> :not(.comment-reply-form, .comment-reply))) {
+    display: none;
+}
+
 .comment-editor:focus-within {
     border-color: var(--accent-color, Highlight);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color, Highlight) 22%, transparent);
@@ -28,6 +84,7 @@
 }
 
 .comment-editor-toolbar[hidden],
+.comment-editor-toolbar .comment-formatting-toggle[hidden],
 .comment-editor-surface[hidden],
 .comment-editor-link-panel[hidden],
 .comment-editor-source[hidden] {
@@ -52,6 +109,7 @@
 
 .comment-editor-toolbar button:hover,
 .comment-editor-toolbar button:focus-visible,
+.comment-editor-toolbar button[aria-expanded="true"],
 .comment-editor-toolbar button[aria-pressed="true"] {
     background: color-mix(in srgb, var(--accent-color, Highlight) 14%, transparent);
     color: var(--accent-color, Highlight);
@@ -60,6 +118,22 @@
 .comment-editor-toolbar button:focus-visible {
     outline: 2px solid var(--accent-color, Highlight);
     outline-offset: 1px;
+}
+
+.comment-editor-toolbar .comment-formatting-toggle {
+    margin-inline-start: auto;
+    cursor: pointer;
+}
+
+.comment-editor .comment-formatting {
+    margin: 0;
+    padding: 0.6rem 1rem;
+    border-bottom: 1px solid var(--line-color, currentColor);
+    overflow-wrap: anywhere;
+}
+
+.comment-editor .comment-formatting .comment-syntax {
+    margin: 0;
 }
 
 .comment-editor-toolbar button svg {
@@ -256,5 +330,23 @@
     .comment-editor-link-panel {
         left: 0.35rem;
         width: calc(100% - 0.7rem);
+    }
+}
+
+@container reply-editor (max-width: 22.5rem) {
+    .comment-editor-toolbar {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(1.5rem, 1fr));
+        column-gap: 0;
+        padding-inline: 0.2rem;
+    }
+
+    .comment-editor-toolbar button {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .comment-editor-toolbar-separator {
+        display: none;
     }
 }

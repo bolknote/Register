@@ -12,6 +12,7 @@
         || Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     const deferredForms = new WeakSet();
     const pendingDeferred = new WeakSet();
+    const deferredReplies = new WeakMap();
     const observedDeferred = new Set();
     const deferredObserver = typeof IntersectionObserver === 'function'
         ? new IntersectionObserver(entries => {
@@ -50,12 +51,15 @@
             placeholder.replaceWith(block);
             const root = block.closest('[data-register-page]') || document.body;
             document.dispatchEvent(new CustomEvent('register:fragment-updated', {detail: {root}}));
+            const reply = deferredReplies.get(placeholder);
+            if (reply?.isConnected && !reply.hidden && !reply.closest('[aria-busy="true"]')) selectReply(form, reply);
         } catch (_) {
             // No automatic retry loop. The ordinary link remains a working no-JS fallback.
             placeholder.dataset.commentFormState = 'failed';
             placeholder.removeAttribute('aria-busy');
         } finally {
             pendingDeferred.delete(placeholder);
+            deferredReplies.delete(placeholder);
         }
     }
 
@@ -152,6 +156,110 @@
         }
     }
 
+    function showFormatting(form, open) {
+        const help = form.querySelector('.comment-formatting');
+        help.open = open;
+        help.hidden = !open;
+        form.querySelector('.comment-formatting-toggle').setAttribute('aria-expanded', String(open));
+    }
+
+    function setupFormatting(form, replying) {
+        const toggle = form.querySelector('.comment-formatting-toggle');
+        const toolbar = toggle.closest('.comment-editor-toolbar');
+        const help = form.querySelector('.comment-formatting');
+        const inline = replying && !toolbar.hidden;
+        toggle.hidden = !inline;
+        help.querySelector('summary').hidden = inline;
+        if (inline) {
+            toolbar.after(help);
+            showFormatting(form, false);
+        } else if (help.closest('.comment-editor')) {
+            showFormatting(form, false);
+            help.hidden = false;
+            form.querySelector('.input.buttons').before(help);
+        }
+    }
+
+    function updateReply(form, link) {
+        const block = form.closest('.comment-form-block');
+        // A standalone server-rendered reply has an addressee but no button on the page.
+        if (link !== undefined) {
+            form.querySelector('.comment-parent-id').value = link?.dataset.replyComment || '';
+            form.querySelector('.comment-reply-number').value = link?.dataset.replyNumber || '0';
+            form.querySelector('.comment-reply-name').value = link?.dataset.replyName || '';
+        }
+        const replying = !!value(form, '.comment-parent-id');
+        const context = block.querySelector('.comment-reply-context');
+        const target = context.querySelector('.comment-reply-target');
+        const surface = form.querySelector('.comment-editor-surface');
+        const submit = form.querySelector('.comment-submit');
+        const origin = document.querySelector('.comment-form-origin');
+        // The marker stays at the original position, including in history snapshots.
+        if (block.contains(origin)) block.before(origin);
+        const actions = link?.closest('.comment-actions');
+        if (replying && actions && actions.nextElementSibling !== block) actions.after(block);
+        if (!replying && origin.nextElementSibling !== block) origin.after(block);
+
+        block.toggleAttribute('data-replying', replying);
+        block.setAttribute('aria-labelledby', replying ? 'comment-reply-title' : 'comment-form-title');
+        block.querySelector('#comment-form-title').hidden = replying;
+        context.hidden = !replying;
+        if (replying) {
+            const number = value(form, '.comment-reply-number');
+            const name = value(form, '.comment-reply-name') || '№ ' + number;
+            if (target.textContent !== name) target.textContent = name;
+            const hash = number && number !== '0' ? '#' + encodeURIComponent(number) : '#comments-title';
+            target.href = link ? hash : form.action + hash;
+        }
+        const label = replying ? 'comment-reply-title' : 'comment-text-label';
+        form.querySelector('#comment-text-label').classList.toggle('visually-hidden', replying);
+        surface.setAttribute('aria-labelledby', label);
+        surface.dataset.placeholder = replying ? surface.dataset.replyPlaceholder : surface.dataset.commentPlaceholder;
+        const textarea = source(form);
+        textarea.setAttribute('aria-labelledby', label);
+        if (replying) textarea.placeholder = surface.dataset.replyPlaceholder;
+        else textarea.removeAttribute('placeholder');
+        submit.value = replying ? submit.dataset.replyLabel : submit.dataset.commentLabel;
+        setupFormatting(form, replying);
+    }
+
+    function selectReply(form, link, interactive = true) {
+        updateReply(form, link);
+        form.dispatchEvent(new Event('change', {bubbles: true}));
+        if (!interactive) return;
+        try {
+            history.replaceState(history.state, '', document.querySelector('.comment-form-origin').href);
+        } catch (_) { /* The form also works without the History API. */ }
+        if (!window.RegisterCommentEditor?.focus(form)) source(form).focus();
+        if (!link) document.dispatchEvent(new CustomEvent('register:live-unlock'));
+    }
+
+    function detachReply(item, includeChildren) {
+        const block = item.querySelector(includeChildren ? '.comment-form-block[data-replying]' : ':scope > .comment-form-block[data-replying]');
+        if (block) selectReply(block.querySelector('form[data-comment-submit-flow]'), null, false);
+    }
+
+    document.addEventListener('click', event => {
+        const link = event.target.closest?.('.comment-reply, .comment-reply-cancel');
+        if (!link || event.defaultPrevented) return;
+        if (link.hidden || link.closest('[aria-busy="true"]')) {
+            event.preventDefault();
+            return;
+        }
+        const form = document.querySelector('form[data-comment-submit-flow]');
+        if (form) {
+            event.preventDefault();
+            selectReply(form, link.matches('.comment-reply') ? link : null);
+            return;
+        }
+        const placeholder = document.querySelector('[data-comment-form-deferred]');
+        if (placeholder && placeholder.dataset.commentFormState !== 'failed' && link.matches('.comment-reply')) {
+            event.preventDefault();
+            deferredReplies.set(placeholder, link);
+            void loadDeferred(placeholder);
+        }
+    });
+
     function restore(form, data) {
         if (!data || data.id !== value(form, '.comment-form-id') || typeof data.text !== 'string') return;
         const restoreText = !source(form).value;
@@ -163,15 +271,6 @@
             ['.comment-parent-id', 'parent'], ['.comment-reply-number', 'number'], ['.comment-reply-name', 'replyName']]) {
             const field = form.querySelector(selector);
             if (field && (!field.value || (restoreReply && ['parent', 'number', 'replyName'].includes(key))) && typeof data[key] === 'string') field.value = data[key];
-        }
-        if (restoreReply) {
-            const context = form.closest('.comment-form-block')?.querySelector('.comment-reply-context');
-            const target = context?.querySelector('.comment-reply-target');
-            if (context && target) {
-                context.hidden = false;
-                target.textContent = data.replyName || `№ ${data.number}`;
-                target.href = `#${encodeURIComponent(data.number)}`;
-            }
         }
         const subscribed = form.querySelector('#subscribed');
         if (subscribed && typeof data.subscribed === 'boolean') subscribed.checked = data.subscribed;
@@ -203,6 +302,21 @@
             try { clearPath(decodeURIComponent(sentPath)); } catch (_) { /* Ignore an invalid receipt. */ }
         } else if (sent) clearSent(sent);
         restore(form, read(path(form)));
+        const parent = value(form, '.comment-parent-id');
+        const link = parent && document.querySelector(`.comment-reply[data-reply-comment="${CSS.escape(parent)}"]`);
+        const cancel = form.closest('.comment-form-block').querySelector('.comment-reply-cancel');
+        cancel.title = cancel.dataset.keepText;
+        const toggle = form.querySelector('.comment-formatting-toggle');
+        form.addEventListener('register:comment-editor-ready', () => setupFormatting(form, !!value(form, '.comment-parent-id')));
+        toggle.addEventListener('click', () => showFormatting(form, toggle.getAttribute('aria-expanded') !== 'true'));
+        form.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !event.defaultPrevented && toggle.getAttribute('aria-expanded') === 'true') {
+                event.preventDefault();
+                showFormatting(form, false);
+            }
+        });
+        if (link?.hidden) selectReply(form, null, false);
+        else updateReply(form, link || undefined);
         if (!authenticated(form) && window.RegisterPublicAuth?.canOpenDialog?.()) {
             const identity = form.querySelector('.comment-identity');
             if (identity) {
@@ -217,8 +331,10 @@
         try { intent = JSON.parse(sessionStorage.getItem(intentKey) || 'null'); sessionStorage.removeItem(intentKey); } catch (_) { /* Do not send without a matching intent. */ }
         setUrlParameter(url, 'comment_send', null);
         history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-        if (intent?.nonce === marker && intent.path === path(form) && authenticated(form) && source(form).value) {
-            requestAnimationFrame(() => { if (form.isConnected) form.requestSubmit(); });
+        if (!link?.hidden && intent?.nonce === marker && intent.path === path(form) && authenticated(form) && source(form).value) {
+            requestAnimationFrame(() => {
+                if (form.isConnected && value(form, '.comment-parent-id') === parent) form.requestSubmit();
+            });
         }
     }
 
@@ -276,7 +392,7 @@
         const form = event.target.closest?.('form[data-comment-submit-flow]');
         if (form) save(form);
     });
-    window.RegisterCommentSubmission = {enhance, clearSent, clearPath};
+    window.RegisterCommentSubmission = {enhance, clearSent, clearPath, detachReply};
     document.addEventListener('DOMContentLoaded', enhance);
     document.addEventListener('register:fragment-updated', enhance);
     if (document.readyState !== 'loading') enhance();

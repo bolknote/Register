@@ -4133,6 +4133,10 @@ h2.comment {
     margin: 1.2rem 0 2.4rem;
 }
 
+#content .comment-item:has(> .comment-form-block[data-replying]) > .comment-body > :last-child {
+    margin-bottom: 0;
+}
+
 .comment.form {
     margin: 0 0 1.3rem;
     font-size: clamp(1.65rem, 3vw, 2.25rem);
@@ -4452,6 +4456,10 @@ ul.back_forward .empty {
     .comment-item.has-userpic {
         grid-template-columns: 34px minmax(0, 1fr);
         column-gap: 10px;
+    }
+
+    .has-userpic > .comment-form-block[data-replying] {
+        grid-column: 1 / -1;
     }
 
     .comment-userpic img,

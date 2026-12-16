@@ -66,7 +66,7 @@ echo '<!doctype html><html lang="' . $locale . '"><head><meta charset="utf-8">'
         'id' => '1', 'formUrl' => $urlBuilder->rawLink('/all/auth-example', ['comment_form=1']) . '#add-comment',
     ]) : $viewer->render('comment_form', [
         'id' => '1', 'action' => $urlBuilder->rawLink('/all/auth-example'), 'cancelReplyUrl' => $urlBuilder->rawLink('/all/auth-example') . '#add-comment',
-        'antispamToken' => 'fixture-token', 'syntaxHelpItems' => [],
+        'antispamToken' => 'fixture-token', 'syntaxHelpItems' => [$messages['Comment syntax info']],
         'authenticatedUser' => $userName === '' ? null : new AuthenticatedPublicUser(
             1, 'reader', 'reader@example.test', $userName, false, false, false, false, false, 'fixture-session',
         ),

@@ -26,6 +26,7 @@ $email        ??= '';
 $subscribed   ??= false;
 $text         ??= '';
 $parent_id    = isset($parent_id) && $parent_id > 0 ? $parent_id : null;
+$isReply      = $parent_id !== null;
 $reply_number = isset($reply_number) && $reply_number > 0 ? $reply_number : 0;
 $reply_name   ??= '';
 $authenticatedUser ??= null;
@@ -53,13 +54,13 @@ if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser) 
 }
 
 ?>
-<section class="comment-form-block" id="add-comment" aria-labelledby="comment-form-title">
-    <h2 class="comment form" id="comment-form-title"><?php echo $trans('Post a comment'); ?></h2>
-    <div class="comment-reply-context"<?php if ($parent_id === null): ?> hidden<?php endif; ?>>
-        <span><?php echo $trans('Replying to'); ?>
+<section class="comment-form-block" id="add-comment" aria-labelledby="<?php echo $isReply ? 'comment-reply-title' : 'comment-form-title'; ?>"<?php if ($isReply): ?> data-replying<?php endif; ?>>
+    <h2 class="comment form" id="comment-form-title"<?php if ($isReply): ?> hidden<?php endif; ?>><?php echo $trans('Post a comment'); ?></h2>
+    <div class="comment-reply-context"<?php if (!$isReply): ?> hidden<?php endif; ?>>
+        <span id="comment-reply-title"><?php echo $trans('Replying to'); ?>
             <a class="comment-reply-target" href="<?php echo register_htmlencode($reply_target_url ?? ($reply_number > 0 ? '#' . $reply_number : '#comments-title')); ?>"><?php echo $reply_name !== '' ? StringHelper::nameHtml($reply_name) : '№&nbsp;' . $reply_number; ?></a>
         </span>
-        <a class="comment-reply-cancel" href="<?php echo register_htmlencode($action); ?>"><?php echo $trans('Cancel reply'); ?></a>
+        <a class="comment-reply-cancel" href="<?php echo register_htmlencode($action); ?>" data-register-native-navigation data-keep-text="<?php echo register_htmlencode($trans('Keep reply text')); ?>"><?php echo $trans('Cancel reply'); ?></a>
     </div>
     <?php if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser): ?>
     <div class="comment-public-auth">
@@ -73,7 +74,7 @@ if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser) 
     <?php endif; ?>
     <form method="post" name="post_comment" id="comment-form" data-comment-submit-flow data-comment-auth-url="<?php echo register_htmlencode($authLoginUrl); ?>" data-comment-empty="<?php echo register_htmlencode($trans('Write your comment before sending.')); ?>" data-comment-heading="<?php echo register_htmlencode($trans('Identify yourself to send your comment')); ?>" data-comment-hint="<?php echo register_htmlencode($trans('Choose how to send your comment')); ?>" data-comment-storage-error="<?php echo register_htmlencode($trans('Unable to save your comment in this browser. Keep this page open and try again.')); ?>" action="<?php echo register_htmlencode($action); ?>">
         <div class="input text comment-text-input">
-            <label id="comment-text-label" for="comment-text"><?php echo $trans('Your comment'); ?></label>
+            <label id="comment-text-label" for="comment-text"<?php if ($isReply): ?> class="visually-hidden"<?php endif; ?>><?php echo $trans('Your comment'); ?></label>
             <?php
             $editorId    = 'comment-text';
             $editorName  = $commentFieldNames['text'];
@@ -106,7 +107,7 @@ if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser) 
             <label for="subscribed" title="<?php echo $trans('Subscribe label title'); ?>"><input type="checkbox" id="subscribed" name="<?php echo $fieldName('subscribed'); ?>" <?php if ($subscribed) echo 'checked="checked" '; ?>/><?php echo $trans('Subscribe label'); ?></label>
         </div>
         <?php endif; ?>
-        <details class="comment-formatting">
+        <details class="comment-formatting" id="comment-formatting">
             <summary><?php echo $trans('Formatting help'); ?></summary>
             <div class="comment-syntax"><?php foreach ($syntaxHelpItems as $item) { echo $item . "\n"; } ?></div>
         </details>
@@ -120,7 +121,8 @@ if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser) 
         <input class="comment-reply-number" type="hidden" name="<?php echo $fieldName('reply_number'); ?>" value="<?php echo $reply_number; ?>" />
         <input class="comment-reply-name" type="hidden" name="<?php echo $fieldName('reply_name'); ?>" value="<?php echo register_htmlencode($reply_name); ?>" />
         <p class="input buttons">
-            <input class="comment-submit" type="submit" name="submit" value="<?php echo $trans('Send comment'); ?>" />
+            <input class="comment-submit" type="submit" name="submit" value="<?php echo $trans($isReply ? 'Reply' : 'Send comment'); ?>"
+                   data-comment-label="<?php echo register_htmlencode($trans('Send comment')); ?>" data-reply-label="<?php echo register_htmlencode($trans('Reply')); ?>" />
         </p>
     </form>
     <a class="comment-form-origin" href="<?php echo register_htmlencode($cancelReplyUrl); ?>" hidden></a>

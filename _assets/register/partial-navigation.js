@@ -85,9 +85,10 @@
 
     function cleanCachedFragment(root) {
         const clone = root.cloneNode(true);
+        // Navigation marks the outgoing page busy before taking its history snapshot.
+        clone.removeAttribute('aria-busy');
         const bindingAttributes = [
             'data-comment-storage-ready',
-            'data-comment-reply-bound',
             'data-comment-moderation-bound',
             'data-comment-edit-bound',
             'data-comment-editor-ready',
