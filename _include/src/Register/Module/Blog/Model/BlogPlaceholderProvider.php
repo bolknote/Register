@@ -12,6 +12,7 @@ declare(strict_types = 1);
 
 namespace Register\Module\Blog\Model;
 
+use Register\Content\PostVisibility;
 use Register\Comment\CommentSchema;
 use Register\Content\ContentId;
 use Register\Content\ContentSchema;
@@ -73,7 +74,7 @@ readonly class BlogPlaceholderProvider
                 ->from(ContentSchema::TABLE_NAME)
                 ->where('content_type = :navigation_content_type')
                 ->setParameter('navigation_content_type', ContentType::POST->value)
-                ->andWhere('published = 1')
+                ->andWhere(PostVisibility::condition())
                 ->andWhere('featured = 1')
                 ->limit(1)
                 ->execute()
@@ -112,7 +113,7 @@ readonly class BlogPlaceholderProvider
                 ->where('t.register_blog_important = 1')
                 ->andWhere("pt.content_type = '" . ContentType::POST->value . "'")
                 ->andWhere("p.content_type = '" . ContentType::POST->value . "'")
-                ->andWhere('p.published = 1')
+                ->andWhere(PostVisibility::condition('p'))
                 ->groupBy('t.id')
                 ->orderBy('3 DESC')
                 ->execute()
@@ -178,7 +179,7 @@ readonly class BlogPlaceholderProvider
                 ->from(CommentSchema::TABLE_NAME . ' AS c')
                 ->innerJoin(ContentSchema::TABLE_NAME . ' AS p', 'c.content_id = p.id')
                 ->where('p.comments_enabled = 1')
-                ->andWhere('p.published = 1')
+                ->andWhere(PostVisibility::condition('p'))
                 ->andWhere('p.content_type = :post_content_type')->setParameter('post_content_type', ContentType::POST->value)
                 ->andWhere('c.content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
                 ->andWhere('c.shown = 1')
@@ -231,7 +232,7 @@ readonly class BlogPlaceholderProvider
                 ->where('c1.post_id = p.id')
                 ->andWhere('p.content_type = :post_content_type')
                 ->andWhere('p.comments_enabled = 1')
-                ->andWhere('p.published = 1')
+                ->andWhere(PostVisibility::condition('p'))
                 ->setParameter('content_type', ContentType::POST->value)
                 ->setParameter('post_content_type', ContentType::POST->value)
                 ->setParameter('time', strtotime('-1 month midnight'))

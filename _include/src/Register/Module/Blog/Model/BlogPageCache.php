@@ -51,6 +51,8 @@ final class BlogPageCache implements StatefulServiceInterface
 
     private const string CONTENT_RESPONSE_TYPE_GENERATION_PREFIX = 'register_content_response_type_generation_v1_';
 
+    private const string CONTENT_ID_GENERATION_PREFIX = 'register_content_id_generation_v1_';
+
     private const string CONTENT_RESPONSE_PATH_PREFIX = 'register_content_response_path_v1_';
 
     private const string CONTENT_RESPONSE_PREFIX = 'register_content_response_v14_';
@@ -99,109 +101,83 @@ final class BlogPageCache implements StatefulServiceInterface
     /** @param callable(): PostFeed $factory */
     public function firstPage(callable $factory): PostFeed
     {
-        if ($this->disabled) {
-            return $factory();
-        }
-
-        return $this->hotCache->get(
-            self::FIRST_PAGE_KEY,
-            static function (ItemInterface $item) use ($factory): PostFeed {
-                $item->expiresAfter(null);
-
-                return $factory();
-            },
-            0.0,
-        );
+        return $this->fragment(self::FIRST_PAGE_KEY, $factory);
     }
 
     /** @param callable(): AllPostsPage $factory */
     public function allPosts(callable $factory): AllPostsPage
     {
-        if ($this->disabled) {
-            return $factory();
-        }
-
-        return $this->hotCache->get(
-            self::ALL_POSTS_KEY,
-            static function (ItemInterface $item) use ($factory): AllPostsPage {
-                $item->expiresAfter(null);
-
-                return $factory();
-            },
-            0.0,
-        );
+        return $this->fragment(self::ALL_POSTS_KEY, $factory);
     }
 
     /** @param callable(): bool $factory */
     public function multiplePublishedAuthors(callable $factory): bool
     {
-        if ($this->disabled) {
-            return $factory();
-        }
-
-        return $this->hotCache->get(
-            self::MULTIPLE_PUBLISHED_AUTHORS_KEY,
-            static function (ItemInterface $item) use ($factory): bool {
-                $item->expiresAfter(null);
-
-                return $factory();
-            },
-            0.0,
-        );
+        return $this->fragment(self::MULTIPLE_PUBLISHED_AUTHORS_KEY, $factory);
     }
 
     /** @return array<mixed> */
     public function navigation(callable $factory): array
     {
-        if ($this->disabled) {
-            return $factory();
-        }
-
-        return $this->hotCache->get(
-            self::NAVIGATION_KEY,
-            static function (ItemInterface $item) use ($factory): array {
-                $item->expiresAfter(null);
-
-                return $factory();
-            },
-            0.0,
-        );
+        return $this->fragment(self::NAVIGATION_KEY, $factory);
     }
 
     /** @param callable(): string $factory */
     public function lastPost(callable $factory): string
     {
-        if ($this->disabled) {
-            return $factory();
-        }
-
-        return $this->hotCache->get(
-            self::LAST_POST_KEY,
-            static function (ItemInterface $item) use ($factory): string {
-                $item->expiresAfter(null);
-
-                return $factory();
-            },
-            0.0,
-        );
+        return $this->fragment(self::LAST_POST_KEY, $factory);
     }
 
     /** @param callable(): PostPageContextIndex $factory */
     public function postPageContextIndex(callable $factory): PostPageContextIndex
     {
+        return $this->fragment(self::POST_PAGE_CONTEXT_KEY, $factory);
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $factory
+     * @return T
+     */
+    private function fragment(
+        string $key,
+        callable $factory,
+        ?CacheInterface $pool = null,
+        ?string $generationKey = null,
+    ): mixed {
         if ($this->disabled) {
             return $factory();
         }
 
-        return $this->hotCache->get(
-            self::POST_PAGE_CONTEXT_KEY,
-            static function (ItemInterface $item) use ($factory): PostPageContextIndex {
-                $item->expiresAfter(null);
+        $pool ??= $this->hotCache;
+        $generationKey ??= $key . '_generation';
+        // Keep the version in the slot. A delete can occur even after the
+        // callback returns, while the cache backend is serializing the value.
+        $build = function (ItemInterface $item) use ($generationKey, $factory): array {
+            $item->expiresAfter(null);
+            $generation = $this->generation($generationKey);
 
-                return $factory();
-            },
-            0.0,
-        );
+            return [$generation, $factory()];
+        };
+
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            [$version, $value] = $pool->get($key, $build, 0.0);
+            if ($version === $this->generation($generationKey)) {
+                return $value;
+            }
+
+            if ($attempt === 0) {
+                $pool->delete($key);
+            }
+        }
+
+        return $factory();
+    }
+
+    private function invalidateFragment(string $key): void
+    {
+        $this->hotCache->delete($key);
+        $this->cache->delete($key . '_generation');
     }
 
     /** @param callable(): (PostPageContext|null) $factory */
@@ -211,26 +187,12 @@ final class BlogPageCache implements StatefulServiceInterface
             throw new \InvalidArgumentException('A post context requires a positive post ID.');
         }
 
-        if ($this->disabled) {
-            return $factory();
-        }
-
-        $generation = $this->generation(self::POST_PAGE_CONTEXT_GENERATION_KEY);
-        $key = self::POST_PAGE_CONTEXT_ENTRY_PREFIX . $postId;
-        $build = static function (ItemInterface $item) use ($factory, $generation): array {
-            $item->expiresAfter(null);
-
-            return [$generation, $factory()];
-        };
-
-        $cached = $this->cache->get($key, $build, 0.0);
-        if ($cached[0] !== $generation) {
-            // Keep one stable slot per post even when the publication graph changes.
-            $this->cache->delete($key);
-            $cached = $this->cache->get($key, $build, 0.0);
-        }
-
-        return $cached[1];
+        return $this->fragment(
+            self::POST_PAGE_CONTEXT_ENTRY_PREFIX . $postId,
+            $factory,
+            $this->cache,
+            self::POST_PAGE_CONTEXT_GENERATION_KEY,
+        );
     }
 
     /**
@@ -258,6 +220,7 @@ final class BlogPageCache implements StatefulServiceInterface
             $this->hotCache,
             self::FIRST_RESPONSE_PREFIX . $this->validatedVariant($variant),
             $factory,
+            fragmentKey: self::FIRST_PAGE_KEY,
         );
     }
 
@@ -268,6 +231,7 @@ final class BlogPageCache implements StatefulServiceInterface
             $this->hotCache,
             self::ALL_RESPONSE_PREFIX . $this->validatedVariant($variant),
             $factory,
+            fragmentKey: self::ALL_POSTS_KEY,
         );
     }
 
@@ -294,8 +258,7 @@ final class BlogPageCache implements StatefulServiceInterface
             $this->cache,
             self::PUBLIC_RESPONSE_PREFIX . substr($identity, 0, 3) . '_' . $this->validatedVariant($variant),
             $factory,
-            $this->generation(self::PUBLIC_RESPONSE_GENERATION) . ':' . $identity,
-            publicCollection: true,
+            publicIdentity: $identity,
         );
     }
 
@@ -351,6 +314,7 @@ final class BlogPageCache implements StatefulServiceInterface
             }
 
             $this->cache->delete($mappingKey);
+            $this->cache->delete($this->contentGenerationKey($contentId));
         }, $deferUntilCommit);
     }
 
@@ -363,7 +327,7 @@ final class BlogPageCache implements StatefulServiceInterface
         $this->invalidateOnce(
             'content-responses',
             function (): void {
-                $this->hotCache->delete(self::CONTENT_RESPONSE_GENERATION_KEY);
+                $this->cache->delete(self::CONTENT_RESPONSE_GENERATION_KEY);
             },
             $deferUntilCommit,
         );
@@ -378,7 +342,7 @@ final class BlogPageCache implements StatefulServiceInterface
         $this->invalidateOnce(
             'content-responses:' . $contentType->value,
             function () use ($contentType): void {
-                $this->hotCache->delete(self::CONTENT_RESPONSE_TYPE_GENERATION_PREFIX . $contentType->value);
+                $this->cache->delete(self::CONTENT_RESPONSE_TYPE_GENERATION_PREFIX . $contentType->value);
             },
             $deferUntilCommit,
         );
@@ -391,7 +355,7 @@ final class BlogPageCache implements StatefulServiceInterface
         }
 
         $this->invalidateOnce('first-page', function (): void {
-            $this->hotCache->delete(self::FIRST_PAGE_KEY);
+            $this->invalidateFragment(self::FIRST_PAGE_KEY);
             $this->deleteResponses($this->hotCache, self::FIRST_RESPONSE_PREFIX);
         }, $deferUntilCommit);
     }
@@ -403,8 +367,8 @@ final class BlogPageCache implements StatefulServiceInterface
         }
 
         $this->invalidateOnce('comment-fragments', function (): void {
-            $this->hotCache->delete(self::RECENT_COMMENTS_KEY);
-            $this->hotCache->delete(self::RECENT_DISCUSSIONS_KEY);
+            $this->invalidateFragment(self::RECENT_COMMENTS_KEY);
+            $this->invalidateFragment(self::RECENT_DISCUSSIONS_KEY);
         }, $deferUntilCommit);
     }
 
@@ -459,7 +423,7 @@ final class BlogPageCache implements StatefulServiceInterface
         }
 
         $this->invalidateOnce('last-post', function (): void {
-            $this->hotCache->delete(self::LAST_POST_KEY);
+            $this->invalidateFragment(self::LAST_POST_KEY);
         }, $deferUntilCommit);
     }
 
@@ -470,8 +434,8 @@ final class BlogPageCache implements StatefulServiceInterface
         }
 
         $this->invalidateOnce('post-page-context', function (): void {
-            $this->hotCache->delete(self::POST_PAGE_CONTEXT_KEY);
-            $this->hotCache->delete(self::POST_PAGE_CONTEXT_GENERATION_KEY);
+            $this->invalidateFragment(self::POST_PAGE_CONTEXT_KEY);
+            $this->cache->delete(self::POST_PAGE_CONTEXT_GENERATION_KEY);
         }, $deferUntilCommit);
     }
 
@@ -530,9 +494,9 @@ final class BlogPageCache implements StatefulServiceInterface
         CacheInterface $cache,
         string $key,
         callable $factory,
-        ?string $dependencyVersion = null,
         bool $contentScoped = false,
-        bool $publicCollection = false,
+        ?string $publicIdentity = null,
+        ?string $fragmentKey = null,
     ): Response
     {
         if ($this->disabled) {
@@ -540,29 +504,27 @@ final class BlogPageCache implements StatefulServiceInterface
         }
 
         $miss = false;
-        $factory = function (ItemInterface $item, bool &$save) use (
+        $build = function (ItemInterface $item, bool &$save) use (
             $factory,
-            $dependencyVersion,
             $contentScoped,
             &$miss,
-            $publicCollection,
+            $publicIdentity,
+            $fragmentKey,
         ): CachedBlogResponse|Response {
             $miss = true;
+            // A cold path has no content ID until rendering resolves it. Detect
+            // changes during that lookup before assigning a per-document version.
+            $before = $this->generation(self::PUBLIC_RESPONSE_GENERATION);
             $this->buildingResponse = true;
             $this->currentResponseInvalidationAt = null;
             try {
-                if ($publicCollection) {
+                if ($publicIdentity !== null) {
                     $item->expiresAfter(self::PUBLIC_RESPONSE_LIFETIME);
-                    $deadline = ($this->clock)() + self::PUBLIC_RESPONSE_LIFETIME;
-                    if (!is_int($deadline)) {
-                        throw new \OverflowException('The public response cache deadline exceeds the supported timestamp range.');
-                    }
-
-                    $this->invalidateCurrentResponseAt($deadline);
+                    $this->expirePublicResponse();
                 }
 
                 $response = $factory();
-                if ($publicCollection && $response->headers->hasCacheControlDirective('no-store')) {
+                if ($publicIdentity !== null && $response->headers->hasCacheControlDirective('no-store')) {
                     $save = false;
                     return $response;
                 }
@@ -573,17 +535,16 @@ final class BlogPageCache implements StatefulServiceInterface
                 $this->currentResponseInvalidationAt = null;
             }
 
-            $dependencyScope = $contentScoped ? $this->contentResponseScope($response) : null;
-            $resolvedDependencyVersion = $this->responseDependencyVersion($contentScoped
-                ? $this->contentResponseGeneration($dependencyScope)
-                : $dependencyVersion);
-            $cached = CachedBlogResponse::fromResponse(
-                $response,
-                $resolvedDependencyVersion,
-                $validUntil,
-                $dependencyScope?->value,
-            );
-            if (!$cached instanceof CachedBlogResponse) {
+            $scope = $contentScoped ? $response->headers->get(ContentViewResponseProcessor::CONTENT_ID_HEADER) : null;
+            $version = $this->responseDependencyVersion($contentScoped, $scope, $publicIdentity, $fragmentKey);
+            if ($before !== $this->generation(self::PUBLIC_RESPONSE_GENERATION)) {
+                $save = false;
+
+                return $response;
+            }
+
+            $cached = CachedBlogResponse::fromResponse($response, $version, $validUntil, $scope);
+            if (!$cached instanceof CachedBlogResponse || !$cached->isFreshAt(($this->clock)())) {
                 $save = false;
 
                 return $response;
@@ -591,32 +552,65 @@ final class BlogPageCache implements StatefulServiceInterface
 
             return $cached;
         };
-        $value = $cache->get($key, $factory, 0.0);
-        $resolvedDependencyVersion = $this->responseDependencyVersion($contentScoped && $value instanceof CachedBlogResponse
-            ? $this->contentResponseGeneration($this->contentTypeFromScope($value->dependencyScope()))
-            : $dependencyVersion);
-        if ($value instanceof CachedBlogResponse && (
-            !$value->matchesDependencyVersion($resolvedDependencyVersion)
-            || !$value->isFreshAt(($this->clock)())
-        )) {
-            // Keep one stable slot per route. A dependency event changes the
-            // version stored inside that slot, so stale generations cannot pile up.
-            $cache->delete($key);
-            $value = $cache->get($key, $factory, 0.0);
-        }
+        $attempt = 0;
+        do {
+            $value = $cache->get($key, $build, 0.0);
+            if ($value instanceof Response) {
+                $response = $value;
+                break;
+            }
 
-        $response = $value instanceof CachedBlogResponse ? $value->toResponse() : $value;
+            $version = $this->responseDependencyVersion($contentScoped, $value->dependencyScope(), $publicIdentity, $fragmentKey);
+            if ($value->matchesDependencyVersion($version) && $value->isFreshAt(($this->clock)())) {
+                $response = $value->toResponse();
+                break;
+            }
+
+            if (++$attempt === 2) {
+                // A concurrent request won the slot again. Leave its entry intact.
+                $miss = true;
+                if ($publicIdentity !== null) {
+                    $this->expirePublicResponse();
+                }
+
+                $response = $factory();
+                break;
+            }
+
+            $cache->delete($key);
+        } while (true);
+
         $response->headers->set(PageCacheHeaders::STATUS, $miss ? 'miss' : 'hit');
         $response->headers->set(PageCacheHeaders::IDENTITY, hash('sha256', $key));
 
         return $response;
     }
 
-    private function responseDependencyVersion(?string $version): ?string
+    private function expirePublicResponse(): void
     {
+        $deadline = ($this->clock)() + self::PUBLIC_RESPONSE_LIFETIME;
+        if (!is_int($deadline)) {
+            throw new \OverflowException('The public response cache deadline exceeds the supported timestamp range.');
+        }
+
+        $this->invalidateCurrentResponseAt($deadline);
+    }
+
+    private function responseDependencyVersion(
+        bool $contentScoped,
+        ?string $scope,
+        ?string $publicIdentity,
+        ?string $fragmentKey,
+    ): string {
+        $version = match (true) {
+            $contentScoped => $this->contentResponseGeneration($scope),
+            $publicIdentity !== null => $this->generation(self::PUBLIC_RESPONSE_GENERATION) . ':' . $publicIdentity,
+            $fragmentKey !== null => $this->generation($fragmentKey . '_generation'),
+            default => throw new \LogicException('A cached response requires a dependency.'),
+        };
         $representation = $this->earlyPageCache?->representationVersion();
 
-        return $representation === null ? $version : hash('sha256', $representation . ':' . ($version ?? ''));
+        return $representation === null ? $version : hash('sha256', $representation . ':' . $version);
     }
 
     private function validatedVariant(string $variant): string
@@ -633,20 +627,10 @@ final class BlogPageCache implements StatefulServiceInterface
     /** @param callable(): BlogSidebarFeed $factory */
     private function sidebarFeed(string $key, callable $factory): BlogSidebarFeed
     {
-        if ($this->disabled) {
-            return $factory();
-        }
-
-        $build = static function (ItemInterface $item) use ($factory): BlogSidebarFeed {
-            $item->expiresAfter(null);
-
-            return $factory();
-        };
-        $feed = $this->hotCache->get($key, $build, 0.0);
-
-        if (!$feed->isFreshAt(($this->clock)())) {
+        $feed = $this->fragment($key, $factory);
+        if (!$this->disabled && !$feed->isFreshAt(($this->clock)())) {
             $this->hotCache->delete($key);
-            $feed = $this->hotCache->get($key, $build, 0.0);
+            $feed = $this->fragment($key, $factory);
         }
 
         if ($feed->validUntil !== null) {
@@ -659,7 +643,7 @@ final class BlogPageCache implements StatefulServiceInterface
     private function invalidatePostListings(bool $deferUntilCommit): void
     {
         $this->invalidateOnce('all-posts', function (): void {
-            $this->hotCache->delete(self::ALL_POSTS_KEY);
+            $this->invalidateFragment(self::ALL_POSTS_KEY);
             $this->deleteResponses($this->hotCache, self::ALL_RESPONSE_PREFIX);
         }, $deferUntilCommit);
     }
@@ -667,14 +651,14 @@ final class BlogPageCache implements StatefulServiceInterface
     private function invalidatePublishedAuthors(bool $deferUntilCommit): void
     {
         $this->invalidateOnce('published-authors', function (): void {
-            $this->hotCache->delete(self::MULTIPLE_PUBLISHED_AUTHORS_KEY);
+            $this->invalidateFragment(self::MULTIPLE_PUBLISHED_AUTHORS_KEY);
         }, $deferUntilCommit);
     }
 
     private function invalidateNavigation(bool $deferUntilCommit): void
     {
         $this->invalidateOnce('navigation', function (): void {
-            $this->hotCache->delete(self::NAVIGATION_KEY);
+            $this->invalidateFragment(self::NAVIGATION_KEY);
         }, $deferUntilCommit);
     }
 
@@ -690,21 +674,35 @@ final class BlogPageCache implements StatefulServiceInterface
             . '_';
     }
 
-    private function contentResponseGeneration(?ContentType $contentType = null): string
+    private function contentGenerationKey(ContentId $id): string
+    {
+        return self::CONTENT_ID_GENERATION_PREFIX . $id->type->value . '_' . $id->value;
+    }
+
+    private function contentResponseGeneration(?string $scope): string
     {
         $generation = $this->generation(self::CONTENT_RESPONSE_GENERATION_KEY);
-        if (!$contentType instanceof ContentType) {
+        if ($scope === null) {
             return $generation;
         }
 
-        return $generation . ':' . $this->generation(
-            self::CONTENT_RESPONSE_TYPE_GENERATION_PREFIX . $contentType->value,
-        );
+        // Old snapshots only carried a type. Refresh them on their next read.
+        try {
+            $id = ContentId::fromString($scope);
+        } catch (\InvalidArgumentException) {
+            return $generation;
+        }
+
+        return $generation . ':'
+            . $this->generation(self::CONTENT_RESPONSE_TYPE_GENERATION_PREFIX . $id->type->value) . ':'
+            . $this->generation($this->contentGenerationKey($id));
     }
 
     private function generation(string $key): string
     {
-        $generation = $this->hotCache->get(
+        // A CLI publisher and a web worker can have separate APCu pools.
+        // Only the durable tier is shared by every reader and invalidator.
+        $generation = $this->cache->get(
             $key,
             static function (ItemInterface $item): string {
                 $item->expiresAfter(null);
@@ -718,26 +716,6 @@ final class BlogPageCache implements StatefulServiceInterface
         }
 
         return $generation;
-    }
-
-    private function contentResponseScope(Response $response): ?ContentType
-    {
-        return $this->contentTypeFromScope($response->headers->get(ContentViewResponseProcessor::CONTENT_ID_HEADER));
-    }
-
-    private function contentTypeFromScope(?string $scope): ?ContentType
-    {
-        if ($scope === null || $scope === '') {
-            return null;
-        }
-
-        try {
-            return str_contains($scope, ':')
-                ? ContentId::fromString($scope)->type
-                : ContentType::from($scope);
-        } catch (\Throwable) {
-            return null;
-        }
     }
 
     private function normalizedContentPath(string $path): string
@@ -777,19 +755,12 @@ final class BlogPageCache implements StatefulServiceInterface
     /** @param \Closure(): mixed $operation */
     private function invalidateOnce(string $key, \Closure $operation, bool $deferUntilCommit): void
     {
-        $original = $operation;
-        $operation = function () use ($original): void {
-            $this->hotCache->delete(self::PUBLIC_RESPONSE_GENERATION);
-            $original();
+        $invalidate = $operation;
+        $operation = function () use ($invalidate): void {
+            $invalidate();
+            $this->cache->delete(self::PUBLIC_RESPONSE_GENERATION);
+            $this->earlyPageCache?->invalidate();
         };
-        $earlyPageCache = $this->earlyPageCache;
-        if ($earlyPageCache !== null) {
-            $original = $operation;
-            $operation = static function () use ($original, $earlyPageCache): void {
-                $earlyPageCache->invalidate();
-                $original();
-            };
-        }
 
         if ($deferUntilCommit) {
             $this->afterCommitOnlyOnce($key, $operation);

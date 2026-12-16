@@ -24,6 +24,82 @@ use Symfony\Component\HttpFoundation\Request;
 
 final class BlogPageResponseCacheCest
 {
+    public function guestReturnQueryCannotBecomeAnotherReadersLoginTarget(\IntegrationTester $I): void
+    {
+        $this->insertPost($I->grabService(DbLayer::class), 'Return target', 'return-target');
+        $headers = ['User-Agent' => 'Mozilla/5.0 integration browser'];
+        foreach (['/return-target?return=%2Fprivate-marker%3Fid%3D9' => 'miss', '/return-target' => 'hit'] as $url => $status) {
+            $I->sendRequestWithHeaders($url, $headers);
+            $I->seeHttpHeader('X-Register-Page-Cache', $status);
+            $I->assertStringNotContainsString('private-marker', $I->grabResponse());
+            $I->seeElement('#public-auth-dialog input[name="return_path"][value="/return-target"]');
+            $I->seeElement('[data-public-auth-open][href="/auth?return=%2Freturn-target"]');
+        }
+
+        $I->amOnPage('/auth?return=%2Fintended-target');
+        $I->seeElement('input[name="return_path"][value="/intended-target"]');
+    }
+
+    public function archivesUseRealLocalCalendarDays(\IntegrationTester $I): void
+    {
+        $zone = date_default_timezone_get();
+        date_default_timezone_set('Europe/Berlin');
+        try {
+            $db = $I->grabService(DbLayer::class);
+            foreach ([
+                'spring-day' => '2024-03-31 12:00',
+                'spring-next' => '2024-04-01 00:30',
+                'autumn-night' => '2024-10-27 23:30',
+                'leap-day' => '2024-02-29 12:00',
+                'march-first' => '2023-03-01 12:00',
+            ] as $slug => $date) {
+                $id = $this->insertPost($db, 'Entry ' . $slug, $slug);
+                $db->update(ContentSchema::TABLE_NAME)->set('published_at', ':stamp')->setParameter('stamp', strtotime($date))
+                    ->where('id = :id')->setParameter('id', $id)->execute();
+            }
+
+            $I->amOnPage('/archive/2024/03/31/');
+            $I->seeResponseCodeIs(200);
+            $I->see('Entry spring-day');
+            $I->dontSee('Entry spring-next');
+            $I->see('31', 'title');
+            $I->amOnPage('/archive/2024/04/01/');
+            $I->see('Entry spring-next');
+            $I->amOnPage('/archive/2024/10/27/');
+            $I->see('Entry autumn-night');
+            $I->amOnPage('/archive/2024/10/28/');
+            $I->dontSee('Entry autumn-night');
+            $I->amOnPage('/archive/2024/02/29/');
+            $I->see('Entry leap-day');
+            $I->amOnPage('/archive/2023/02/29/');
+            $I->seeResponseCodeIs(404);
+            $I->dontSee('Entry march-first');
+            $calendar = $I->grabService(\Register\Module\Blog\CalendarBuilder::class);
+            $I->assertStringContainsString('autumn-night">27</a>', $calendar->calendar(2024, 10));
+        } finally {
+            date_default_timezone_set($zone);
+        }
+    }
+
+    public function futurePostFlagsCannotExposeTitlesOrBodiesInPublicCollections(\IntegrationTester $I): void
+    {
+        $db = $I->grabService(DbLayer::class);
+        $id = $this->insertPost($db, 'Unreleased post', 'unreleased');
+        $future = time() + 86400;
+        $db->update(ContentSchema::TABLE_NAME)->set('published_at', ':stamp')->setParameter('stamp', $future)
+            ->set('featured', '1')->where('id = :id')->setParameter('id', $id)->execute();
+        $tags = $I->grabService(\Register\Content\TagRepository::class);
+        $tagIds = $tags->findOrCreateIdsByNames(['upcoming']);
+        $tags->replace(ContentId::post($id), $tagIds);
+        $I->assertSame([], $tags->findPublishedContentIds($tagIds[0], ContentType::POST));
+        foreach (['/unreleased', '/archive/' . date('Y/m/d/', $future), '/archive/' . date('Y/m/', $future),
+            '/archive/' . date('Y/', $future), '/tags/upcoming/', '/favorite/', '/all/', '/rss/', '/feed.json'] as $path) {
+            $I->amOnPage($path);
+            $I->assertStringNotContainsString('Unreleased post', $I->grabResponse());
+            $I->assertStringNotContainsString('/all/unreleased', $I->grabResponse());
+        }
+    }
+
     public function cachesPublicArchivesFavoritesAndFeedsAndRefreshesThemAfterAnEdit(\IntegrationTester $I): void
     {
         /** @var DbLayer $db */

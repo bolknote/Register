@@ -3327,7 +3327,13 @@
             publishedAtField.value = String(payload.published_at);
             publishedAtField.defaultValue = publishedAtField.value;
         }
-        const slugField = form.elements.namedItem('slug');
+        let slugField = form.elements.namedItem('slug');
+        if (!slugField && state?.creating && typeof payload.slug === 'string') {
+            slugField = document.createElement('input');
+            slugField.name = 'slug';
+            slugField.type = 'hidden';
+            form.append(slugField);
+        }
         if (slugField instanceof HTMLInputElement && typeof payload.slug === 'string') {
             slugField.value = payload.slug;
             slugField.defaultValue = payload.slug;
@@ -3609,12 +3615,27 @@
             } else if (payload.action === 'create') {
                 const laterDraft = payload.replayed && payload.request_matched === false && state
                     ? recoverySnapshot(state) : null;
-                updateCreatedCard(card, form, payload, publication === 'draft' && !laterDraft);
+                // If both sides changed, let the author explicitly restore the
+                // local copy. Never put it under the newer revision silently.
+                const conflict = laterDraft && payload.revision > 1;
+                if (conflict && !postRecoveryStore()?.save({
+                    version: 1, id: window.RegisterEditorStorage.recordId(), target: String(payload.id),
+                    revision: 1, savedAt: Date.now(), snapshot: laterDraft,
+                })) {
+                    throw new Error(editorConfig().recoveryUnavailable || 'Unable to save a local copy. Keep this tab open.');
+                }
+                // A matched creation request can replay a later server revision.
+                // Reopen from its raw fields so history and the visible document
+                // start at the same revision as the next save.
+                const replayDraft = payload.replayed && payload.draft && publication === 'draft';
+                updateCreatedCard(card, form, payload, publication === 'draft' && !payload.replayed);
                 saved = true;
-                if (laterDraft) {
+                if (laterDraft || replayDraft) {
                     beginEdit(card.querySelector('.post-edit-start'));
                     const next = editorStates.get(card);
-                    if (next) {
+                    if (conflict) {
+                        refreshPostRecoveryOffers();
+                    } else if (next && laterDraft) {
                         restorePostRecovery(next, {snapshot: laterDraft});
                         showEditorStatus(next, editorConfig().creationRecovered || 'The post was already created. Review and save your later changes.');
                     }

@@ -12,6 +12,7 @@ declare(strict_types = 1);
 
 namespace Register\Module\Blog\Controller;
 
+use Register\Content\PostVisibility;
 use Register\Comment\CommentSchema;
 use Register\Content\ContentSchema;
 use Register\Content\ContentType;
@@ -131,7 +132,7 @@ abstract class BlogController implements ControllerInterface
             ->from(ContentSchema::TABLE_NAME . ' AS p')
             ->where('p.content_type = :post_content_type')
             ->setParameter('post_content_type', ContentType::POST->value)
-            ->andWhere('p.published = 1')
+            ->andWhere(PostVisibility::condition('p'))
         ;
 
         $queryModifier($qb);

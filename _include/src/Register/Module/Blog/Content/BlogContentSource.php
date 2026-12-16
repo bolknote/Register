@@ -13,6 +13,7 @@ use Register\Content\ContentId;
 use Register\Content\ContentItem;
 use Register\Content\ContentSchema;
 use Register\Content\ContentType;
+use Register\Content\PostVisibility;
 use Register\Content\RecentContentSourceInterface;
 use Register\Url\ContentUrlGenerator;
 use Register\Core\Pdo\DbLayer;
@@ -46,9 +47,7 @@ final readonly class BlogContentSource implements RecentContentSourceInterface
             ->from(ContentSchema::TABLE_NAME)
             ->where('id = :id')->setParameter('id', $id->value)
             ->andWhere('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('published = 1')
-            ->andWhere('published_at IS NOT NULL')
-            ->andWhere('published_at <= :visible_at')->setParameter('visible_at', time())
+            ->andWhere(PostVisibility::condition())
             ->execute()
             ->fetchAssoc()
         ;
@@ -67,9 +66,7 @@ final readonly class BlogContentSource implements RecentContentSourceInterface
             ->select(...$this->selectExpressions())
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('published = 1')
-            ->andWhere('published_at IS NOT NULL')
-            ->andWhere('published_at <= :visible_at')->setParameter('visible_at', time())
+            ->andWhere(PostVisibility::condition())
             ->orderBy('id')
             ->execute()
         ;
@@ -94,9 +91,7 @@ final readonly class BlogContentSource implements RecentContentSourceInterface
             ->select(...$this->selectExpressions())
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('published = 1')
-            ->andWhere('published_at IS NOT NULL')
-            ->andWhere('published_at <= :visible_at')->setParameter('visible_at', time())
+            ->andWhere(PostVisibility::condition())
             ->orderBy('published_at DESC')
             ->limit($limit)
             ->execute()

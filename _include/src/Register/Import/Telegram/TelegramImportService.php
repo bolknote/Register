@@ -159,6 +159,7 @@ final readonly class TelegramImportService
 
         $startedTransaction = false;
         $createdMediaFiles = [];
+        $avatarCommentIds = [];
         try {
             if (!$this->pdo->inTransaction()) {
                 $this->pdo->beginTransaction();
@@ -414,6 +415,7 @@ final readonly class TelegramImportService
                             $sourceData,
                             $now,
                             $createdMapAt,
+                            TelegramAvatarService::commentAuthor($sourceData),
                         );
                         if (\is_array($existingMap)) {
                             if (!isset($genericMapIds[$externalId])) {
@@ -424,6 +426,7 @@ final readonly class TelegramImportService
                         }
                     }
 
+                    $avatarCommentIds[] = $commentId;
                     $maps[$externalId] = [
                         'target_type' => 'comment',
                         'target_id'   => $commentId,
@@ -481,7 +484,7 @@ final readonly class TelegramImportService
             }
 
             if (!$dryRun) {
-                $changes['comments_avatars_filled'] = $this->avatars?->fillCached($chatId) ?? 0;
+                $changes['comments_avatars_filled'] = $this->avatars?->fillCached($chatId, $avatarCommentIds) ?? 0;
             }
 
             if ($startedTransaction) {

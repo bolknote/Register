@@ -12,6 +12,7 @@ declare(strict_types = 1);
 
 namespace Register\Module\Blog\Controller;
 
+use Register\Content\PostVisibility;
 use Register\Content\ContentSchema;
 use Register\Content\ContentType;
 use Register\Module\Blog\Module as BlogModule;
@@ -107,7 +108,7 @@ class YearPageController extends BlogController
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
             ->andWhere('published_at < :end_time')->setParameter('end_time', $end_time)
             ->andWhere('published_at >= :start_time')->setParameter('start_time', $start_time)
-            ->andWhere('published = 1')
+            ->andWhere(PostVisibility::condition())
             ->execute()
         ;
 

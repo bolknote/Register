@@ -11,6 +11,7 @@ namespace Register\Module\Reactions;
 
 use Register\Content\ContentId;
 use Register\Content\ContentSchema;
+use Register\Content\PostVisibility;
 use Register\Core\Framework\ControllerInterface;
 use Register\Core\Pdo\DbLayer;
 use Register\Module\Analytics\BotDetector;
@@ -75,7 +76,7 @@ final readonly class ReactionBatchController implements ControllerInterface
         $rows = $this->dbLayer
             ->select('id', 'content_type')
             ->from(ContentSchema::TABLE_NAME)
-            ->where('published = 1')
+            ->where(PostVisibility::forPostsAndPages())
             ->andWhere('id IN (' . implode(', ', $placeholders) . ')')
             ->execute($parameters)
             ->fetchAssocAll()

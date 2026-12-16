@@ -110,6 +110,112 @@ final class BlogPageCacheTest extends TestCase
         self::assertCount(1, $encodedPool->getValues(), 'Encoded responses must reuse the bounded slot and validate their body signature.');
     }
 
+    public function testConcurrentArchiveRefillCannotServeAnotherDate(): void
+    {
+        $pool = new class extends ArrayAdapter {
+            public ?\Closure $afterDelete = null;
+
+            #[\Override]
+            public function delete(string $key): bool
+            {
+                $deleted = parent::delete($key);
+                $after = $this->afterDelete;
+                $this->afterDelete = null;
+                $after?->__invoke();
+
+                return $deleted;
+            }
+        };
+        $cache = new BlogPageCache($pool);
+        // All three URI hashes start with df1.
+        $get = static fn(string $uri): Response => $cache->publicResponse('full_bot', $uri, static fn(): Response => new Response($uri));
+        $get('/archive/2025/11/19/');
+        $pool->afterDelete = static fn(): Response => $get('/archive/2025/04/22/');
+        $second = $get('/archive/2025/09/07/');
+        self::assertSame('/archive/2025/09/07/', $second->getContent());
+        self::assertSame('miss', $second->headers->get(PageCacheHeaders::STATUS));
+        self::assertSame('hit', $get('/archive/2025/04/22/')->headers->get(PageCacheHeaders::STATUS));
+    }
+
+    public function testLateBackendWritesCannotReviveAnInvalidatedFeedOrPage(): void
+    {
+        $pool = new class extends ArrayAdapter {
+            public ?\Closure $beforeSave = null;
+
+            #[\Override]
+            public function save(\Psr\Cache\CacheItemInterface $item): bool
+            {
+                if (\in_array($item->getKey(), ['register_blog_first_page_v2', 'register_blog_first_response_v14_full_new_visitor'], true)) {
+                    $before = $this->beforeSave;
+                    $this->beforeSave = null;
+                    $before?->__invoke();
+                }
+
+                return parent::save($item);
+            }
+        };
+        $reader = new BlogPageCache($pool);
+        $writer = new BlogPageCache($pool);
+        $title = 'before';
+        $invalidate = static function () use ($writer, &$title): void {
+            $title = 'after';
+            $writer->invalidateFirstPage();
+        };
+        $pool->beforeSave = $invalidate;
+        $reader->firstPage(static function () use (&$title): PostFeed {
+            return new PostFeed($title, null, null);
+        });
+        self::assertNull($pool->beforeSave);
+        self::assertSame('after', $reader->firstPage(static fn(): PostFeed => new PostFeed('after', null, null))->html);
+
+        $title = 'before';
+        $pool->beforeSave = $invalidate;
+        $reader->firstResponse('full_new_visitor', static function () use (&$title): Response {
+            return new Response($title);
+        });
+        self::assertNull($pool->beforeSave);
+        self::assertSame('after', $reader->firstResponse('full_new_visitor', static fn(): Response => new Response('after'))->getContent());
+    }
+
+    public function testUnpublishDuringColdRenderCannotRefillContentOrFeedAfterCommit(): void
+    {
+        $pool = new ArrayAdapter();
+        $reader = new BlogPageCache($pool);
+        $pdo = new PDO('sqlite::memory:');
+        $writer = new BlogPageCache($pool, pdo: $pdo);
+        $id = ContentId::post(17);
+        $neighbor = static fn(): Response => new Response('neighbor', headers: [ContentViewResponseProcessor::CONTENT_ID_HEADER => 'post:18']);
+        $reader->contentResponse('full_bot', '/neighbor', $neighbor);
+        $reader->contentResponse('full_bot', '/old', static function () use ($reader, $writer, $pdo, $id): Response {
+            $reader->firstPage(static function () use ($writer, $pdo, $id): PostFeed {
+                static $unpublished = false;
+                if ($unpublished) {
+                    return new PostFeed('fresh', null, null);
+                }
+
+                $unpublished = true;
+                $pdo->beginTransaction();
+                $writer->invalidateContentChange($id, true);
+                $pdo->commit();
+
+                return new PostFeed('old', null, null);
+            });
+            $reader->rememberContentPath($id, '/old');
+
+            return new Response('old', headers: [ContentViewResponseProcessor::CONTENT_ID_HEADER => (string)$id]);
+        });
+
+        $fresh = $reader->contentResponse('full_bot', '/old', static fn(): Response => new Response('', 404));
+        self::assertSame(404, $fresh->getStatusCode());
+        self::assertSame('fresh', $reader->firstPage(static fn(): PostFeed => new PostFeed('fresh', null, null))->html);
+        self::assertSame('hit', $reader->contentResponse('full_bot', '/neighbor', $neighbor)->headers->get(PageCacheHeaders::STATUS));
+
+        // Invalidation must also catch a late write whose path mapping was lost.
+        $reader->contentResponse('full_bot', '/alias', $neighbor);
+        $writer->invalidateContent(ContentId::post(18));
+        self::assertSame(404, $reader->contentResponse('full_bot', '/alias', static fn(): Response => new Response('', 404))->getStatusCode());
+    }
+
     public function testInstallingAReleaseRefreshesHtmlAssetUrlsButKeepsContentWarm(): void
     {
         $root = sys_get_temp_dir() . '/register-response-build-' . bin2hex(random_bytes(8));
@@ -178,10 +284,10 @@ final class BlogPageCacheTest extends TestCase
             }
         }
 
-        $pool->get('register_blog_first_page_v2', static fn(): PostFeed => new PostFeed('warm feed', null, null));
-        $pool->get('register_blog_all_posts_v2', static fn(): AllPostsPage => new AllPostsPage('All', 'warm index'));
-
         $cache = new BlogPageCache($pool);
+        $cache->firstPage(static fn(): PostFeed => new PostFeed('warm feed', null, null));
+        $cache->allPosts(static fn(): AllPostsPage => new AllPostsPage('All', 'warm index'));
+
         foreach ($variants as $variant) {
             self::assertSame($newHtml, $cache->firstResponse($variant, static fn(): Response => new Response($newHtml))->getContent());
             self::assertSame($newHtml, $cache->allResponse($variant, static fn(): Response => new Response($newHtml))->getContent());
@@ -200,13 +306,11 @@ final class BlogPageCacheTest extends TestCase
     {
         $pool = new ArrayAdapter();
         $oldCrawler = CachedBlogResponse::fromResponse(new Response('old crawler HTML'));
-        $oldReader = CachedBlogResponse::fromResponse(new Response('warm reader HTML'));
         self::assertNotNull($oldCrawler);
-        self::assertNotNull($oldReader);
         $pool->get('register_blog_first_response_v14_full_bot', static fn(): CachedBlogResponse => $oldCrawler);
-        $pool->get('register_blog_first_response_v14_full_new_visitor', static fn(): CachedBlogResponse => $oldReader);
 
         $cache = new BlogPageCache($pool);
+        $cache->firstResponse('full_new_visitor', static fn(): Response => new Response('warm reader HTML'));
         self::assertSame('new crawler HTML', $cache->firstResponse('full_bot', static fn(): Response => new Response('new crawler HTML'))->getContent());
         self::assertSame('warm reader HTML', $cache->firstResponse('full_new_visitor', static fn(): Response => new Response('cold reader HTML'))->getContent());
 
@@ -686,6 +790,34 @@ final class BlogPageCacheTest extends TestCase
         self::assertSame(2, $builds);
     }
 
+    public function testPublicationFromAWorkerWithoutSharedMemoryInvalidatesWarmHtmlAndFragments(): void
+    {
+        $filesystem = new ArrayAdapter();
+        $reader = new BlogPageCache($filesystem, hotCache: new ChainAdapter([new ArrayAdapter(), $filesystem]));
+        $worker = new BlogPageCache($filesystem);
+        $title = 'before';
+        $feed = static function () use (&$title): PostFeed {
+            return new PostFeed($title, null, null);
+        };
+        $home = static fn(): Response => new Response($reader->firstPage($feed)->html);
+        self::assertSame('before', $reader->firstResponse('full_new_visitor', $home)->getContent());
+        $title = 'after';
+        $worker->invalidateContentChange(ContentId::post(17));
+        self::assertSame('after', $reader->firstResponse('full_new_visitor', $home)->getContent());
+        self::assertSame('after', $reader->firstPage($feed)->html);
+
+        $page = static function () use (&$title): Response {
+            return new Response($title, headers: [ContentViewResponseProcessor::CONTENT_ID_HEADER => 'page:18']);
+        };
+        self::assertSame('after', $reader->contentResponse('full_bot', '/page', $page)->getContent());
+        $title = 'changed tags';
+        $worker->invalidateContentChange(ContentId::post(17));
+        self::assertSame('changed tags', $reader->contentResponse('full_bot', '/page', $page)->getContent());
+        $title = 'changed layout';
+        $worker->invalidateContentResponses();
+        self::assertSame('changed layout', $reader->contentResponse('full_bot', '/page', $page)->getContent());
+    }
+
     public function testOnlyBoundedHotEntriesReachTheMemoryTier(): void
     {
         $memory = new ArrayAdapter();
@@ -703,7 +835,8 @@ final class BlogPageCacheTest extends TestCase
             static fn(): Response => new Response('cold response'),
         );
         $memoryKeys = array_keys($memory->getValues());
-        self::assertContains('register_content_response_generation_v1', $memoryKeys);
+        self::assertTrue($filesystem->hasItem('register_content_response_generation_v1'));
+        self::assertNotContains('register_content_response_generation_v1', $memoryKeys);
         self::assertSame([], array_values(array_filter(
             $memoryKeys,
             static fn(string $key): bool => str_starts_with($key, 'register_content_response_v14_'),

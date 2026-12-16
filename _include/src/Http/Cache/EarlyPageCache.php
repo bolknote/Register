@@ -21,7 +21,7 @@ final class EarlyPageCache
 
     public const string DEADLINE_HEADER = 'X-Register-Cache-Deadline';
 
-    private const int FORMAT = 1;
+    private const int FORMAT = 2;
 
     private const int MAX_BYTES = 4_194_304;
 

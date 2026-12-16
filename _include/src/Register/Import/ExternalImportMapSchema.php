@@ -17,6 +17,10 @@ final class ExternalImportMapSchema
 {
     public const string TABLE_NAME = 'external_import_map';
 
+    public const array AUTHOR_INDEX = ['source', 'external_scope', 'entity_type', 'external_author', 'target_id', 'external_id'];
+
+    public const array TARGET_ORDER_INDEX = ['source', 'external_scope', 'entity_type', 'target_id', 'external_id'];
+
     public static function create(DbLayer $dbLayer): void
     {
         $dbLayer->createTable(self::TABLE_NAME, static function (SchemaBuilderInterface $table): void {
@@ -25,6 +29,7 @@ final class ExternalImportMapSchema
                 ->addString('external_scope', 64)
                 ->addString('entity_type', 32)
                 ->addString('external_id', 128)
+                ->addString('external_author', 32)
                 ->addString('target_type', 32)
                 ->addInteger('target_id', true)
                 ->addString('source_hash', 64)
@@ -32,6 +37,8 @@ final class ExternalImportMapSchema
                 ->addInteger('created_at', true)
                 ->addInteger('updated_at', true)
                 ->setPrimaryKey(['source', 'external_scope', 'entity_type', 'external_id'])
+                ->addIndex('author_idx', self::AUTHOR_INDEX)
+                ->addIndex('target_order_idx', self::TARGET_ORDER_INDEX)
                 ->addIndex('target_idx', ['target_type', 'target_id'])
                 ->addIndex('source_idx', ['source', 'external_scope', 'entity_type'])
             ;

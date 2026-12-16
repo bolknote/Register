@@ -22,9 +22,85 @@ use Register\Core\Queue\QueueConsumer;
 use Register\Core\Queue\QueueExecutionBudget;
 use Register\Core\Queue\QueueHandlerRegistry;
 use Register\Core\Queue\QueuePublisher;
+use Register\Schema\BulkPublicationSchemaMigration;
 
 final class ScheduledPublishingCest
 {
+    public function repairsPreviousBulkPublicationsOnceOnUpgrade(\IntegrationTester $I): void
+    {
+        $db = $I->grabService(DbLayer::class);
+        $future = time() + 3600;
+        $post = $this->insertScheduledContent($db, ContentType::POST, 'older-bulk-post', $future);
+        $page = $this->insertScheduledContent($db, ContentType::PAGE, 'unrelated-page', $future);
+        $db->update(ContentSchema::TABLE_NAME)
+            ->set('published', '1')->set('published_at', 'scheduled_at')->set('scheduled_at', '0')
+            ->where('id IN (:post, :page)')->setParameter('post', $post)->setParameter('page', $page)->execute();
+        $unchanged = $this->contentState($db, $page);
+        $migration = $I->grabService(BulkPublicationSchemaMigration::class);
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            $migration->migrate($db);
+            $state = $this->contentState($db, $post);
+            $I->assertSame(0, (int)$state['published']);
+            $I->assertSame($future, (int)$state['scheduled_at']);
+            $I->assertNull($state['published_at']);
+            $I->assertSame(2, (int)$state['revision']);
+            $this->assertQueued($I, $db, ContentId::post($post));
+            $I->assertSame($unchanged, $this->contentState($db, $page));
+        }
+    }
+
+    public function bulkPublishRespectsAFixedFutureDraftDate(\IntegrationTester $I): void
+    {
+        $db = $I->grabService(DbLayer::class);
+        $future = time() + 3600;
+        $id = $this->insertScheduledContent($db, ContentType::POST, 'future-bulk', $future);
+        $db->update(ContentSchema::TABLE_NAME)->set('scheduled_at', '0')
+            ->set('published_at', ':future')->setParameter('future', $future)
+            ->where('id = :id')->setParameter('id', $id)->execute();
+        $I->login('admin', 'admin');
+        $I->amOnPage('https://localhost/_admin/index.php?entity=BlogPost&action=list');
+
+        $payload = [
+            'entity' => 'BlogPost',
+            'bulk_action' => 'publish',
+            'csrf_token' => $I->grabAttributeFrom('[data-bulk-list]', 'data-csrf-token'),
+            'items' => json_encode([['primary_key' => ['id' => $id], 'csrf_token' => '']], JSON_THROW_ON_ERROR),
+        ];
+        foreach ([1, 0] as $updated) {
+            $I->sendPost('https://localhost/_admin/ajax.php?action=register_bulk_list_action', $payload);
+            $I->seeResponseCodeIs(200);
+            $I->assertJsonSubResponseEquals($updated, ['updated']);
+            $state = $this->contentState($db, $id);
+            $I->assertSame(0, (int)$state['published']);
+            $I->assertSame($future, (int)$state['scheduled_at']);
+            $I->assertNull($state['published_at']);
+            $I->assertSame(2, (int)$state['revision']);
+        }
+
+        $I->logout();
+        $I->amOnPage('/future-bulk');
+        $I->seeResponseCodeIs(404);
+        $I->amOnPage('/all/');
+        $I->dontSee('future-bulk');
+        $I->amOnPage('/all/');
+        $I->dontSee('future-bulk');
+
+        $scheduler = $I->grabService(ContentPublicationScheduler::class);
+        $I->assertSame(0, $scheduler->publishDue($future - 1));
+        // Move the deadline to the past without sleeping or changing the system clock.
+        $past = time() - 60;
+        $db->update(ContentSchema::TABLE_NAME)->set('scheduled_at', ':past')->setParameter('past', $past)
+            ->where('id = :id')->setParameter('id', $id)->execute();
+        $I->assertSame(1, $scheduler->publishDue());
+        $I->amOnPage('/all/');
+        $I->see('future-bulk');
+        foreach (['/future-bulk', '/archive/' . date('Y/m/d/', $past), '/archive/' . date('Y/m/', $past)] as $path) {
+            $I->amOnPage($path);
+            $I->seeResponseCodeIs(200);
+            $I->see('Scheduled content');
+        }
+    }
+
     public function bulkUnpublishCancelsTheScheduleAndIsIdempotent(\IntegrationTester $I): void
     {
         /** @var DbLayer $dbLayer */

@@ -44,10 +44,12 @@ final readonly class ContentBulkPublicationService
             throw new AccessDeniedException('One or more selected items are unavailable or cannot be edited.');
         }
 
+        $now = time();
         $changedRows = array_values(array_filter(
             $rows,
-            static fn(array $row): bool => (bool)$row['published'] !== $published
-                || (!$published && (int)$row['scheduled_at'] > 0),
+            static fn(array $row): bool => $published
+                ? !(bool)$row['published'] && ($contentType !== ContentType::POST || (int)$row['scheduled_at'] <= $now)
+                : (bool)$row['published'] || (int)$row['scheduled_at'] > 0,
         ));
         if ($changedRows === []) {
             return 0;
@@ -60,32 +62,39 @@ final readonly class ContentBulkPublicationService
         }
 
         $changedIds = array_map(static fn(array $row): int => (int)$row['id'], $changedRows);
-        $query      = $this->dbLayer
+        $query = $this->dbLayer
             ->update(ContentSchema::TABLE_NAME)
-            ->set('published', ':published')->setParameter('published', $published ? 1 : 0)
-            ->set('scheduled_at', '0')
             ->set('revision', 'revision + 1')
             ->where('content_type = :content_type')->setParameter('content_type', $contentType->value)
         ;
-        if ($published) {
+        if ($published && $contentType === ContentType::POST) {
+            // Fixed dates on private drafts live in published_at. Move future
+            // dates into the scheduler, just as the editor does on publication.
             $query
-                ->set(
-                    'published_at',
-                    'CASE WHEN published_at IS NULL OR published_at = 0 THEN :published_at ELSE published_at END',
-                )
-                ->setParameter('published_at', time())
-            ;
+                ->set('published', 'CASE WHEN published_at > :visibility_time THEN 0 ELSE 1 END')
+                ->setParameter('visibility_time', $now)
+                ->set('scheduled_at', 'CASE WHEN published_at > :schedule_time THEN published_at ELSE 0 END')
+                ->setParameter('schedule_time', $now)
+                ->set('published_at', 'CASE WHEN published_at > :date_time THEN NULL ELSE COALESCE(NULLIF(published_at, 0), :now) END')
+                ->setParameter('date_time', $now)
+                ->setParameter('now', $now);
+        } else {
+            $query->set('published', $published ? '1' : '0')->set('scheduled_at', '0');
+            if ($published) {
+                $query->set('published_at', 'COALESCE(NULLIF(published_at, 0), :now)')->setParameter('now', $now);
+            }
         }
 
         $placeholders = [];
         foreach ($changedIds as $index => $contentId) {
             $placeholder   = 'content_id_' . $index;
-            $placeholders[] = ':' . $placeholder;
-            $query->setParameter($placeholder, $contentId);
+            $revision = 'revision_' . $index;
+            $placeholders[] = '(id = :' . $placeholder . ' AND revision = :' . $revision . ')';
+            $query->setParameter($placeholder, $contentId)->setParameter($revision, (int)$changedRows[$index]['revision']);
         }
 
         $updated = $query
-            ->andWhere('id IN (' . implode(', ', $placeholders) . ')')
+            ->andWhere('(' . implode(' OR ', $placeholders) . ')')
             ->execute()
             ->affectedRows()
         ;
@@ -115,7 +124,7 @@ final readonly class ContentBulkPublicationService
     private function loadWritableRows(ContentType $contentType, array $contentIds): array
     {
         $query = $this->dbLayer
-            ->select('id, title, slug, published, scheduled_at')
+            ->select('id, title, slug, published, scheduled_at, revision')
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', $contentType->value)
         ;

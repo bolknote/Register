@@ -9,6 +9,7 @@ declare(strict_types = 1);
 
 namespace Register\Module\Blog;
 
+use Register\Content\PostVisibility;
 use Register\Content\ContentSchema;
 use Register\Content\ContentType;
 use Register\Url\ContentUrlGenerator;
@@ -83,11 +84,11 @@ readonly class CalendarBuilder
                 ->setParameter('end_time', $endTime)
                 ->andWhere('published_at >= :start_time')
                 ->setParameter('start_time', $startTime)
-                ->andWhere('published = 1')
+                ->andWhere(PostVisibility::condition())
                 ->execute()
             ;
             while ($row = $result->fetchRow()) {
-                $dayUrls[1 + (int)(((int)$row[0] - $startTime) / 86400)][] = (string)$row[1];
+                $dayUrls[(int)date('j', (int)$row[0])][] = (string)$row[1];
             }
         }
 

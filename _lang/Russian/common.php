@@ -247,6 +247,7 @@ return [
     'We will send a link to confirm and send your comment.' => 'Пришлём ссылку для подтверждения и отправки комментария.',
     'Get confirmation link' => 'Получить ссылку',
     'Send comment' => 'Отправить комментарий',
+    'The draft changed during sign-in. Review your comment before sending.' => 'Пока вы входили, черновик изменился. Проверьте комментарий перед отправкой.',
     'Write your comment before sending.' => 'Напишите комментарий перед отправкой.',
     'Unable to save your comment in this browser. Keep this page open and try again.' => 'Не удалось сохранить комментарий в этом браузере. Оставьте страницу открытой и попробуйте ещё раз.',
 ];

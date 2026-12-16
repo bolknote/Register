@@ -9,6 +9,7 @@ declare(strict_types = 1);
 
 namespace Register\Module\Blog\Model;
 
+use Register\Content\PostVisibility;
 use Register\Content\ContentSchema;
 use Register\Content\ContentType;
 use Register\Core\Pdo\DbLayer;
@@ -39,7 +40,7 @@ final readonly class PostPageContextProvider
             ->from(ContentSchema::TABLE_NAME . ' AS p')
             ->leftJoin('users AS u', 'u.id = p.author_id')
             ->where('p.content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('p.published = 1')
+            ->andWhere(PostVisibility::condition('p'))
             ->orderBy('p.published_at ASC, p.id ASC')
             ->execute()
         ;

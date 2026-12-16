@@ -43,8 +43,7 @@ final readonly class PublicAuthRenderer
     public function renderAccount(Request $request, bool $asLivePatch = false): string
     {
         $user = $this->authProvider->getAuthenticatedPublicUser($request);
-        $returnPath = $request->attributes->getString(PublicAuthCacheRequest::RETURN_ATTRIBUTE,
-            PublicReturnPath::normalize($request->getRequestUri()));
+        $returnPath = $this->returnPath($request);
         $liveRegion = null;
         $unread = 0;
         if ($user instanceof AuthenticatedPublicUser) {
@@ -80,9 +79,19 @@ final readonly class PublicAuthRenderer
     public function renderPanel(Request $request, ?\Closure $expireResponseAt = null): string
     {
         return $this->viewer->render('public_auth_panel', [
-            ...$this->dialogVariables($request, $expireResponseAt),
+            ...$this->dialogVariables($request, $expireResponseAt, true),
             'initial_mode' => $request->query->getString('mode', 'methods'),
         ]);
+    }
+
+    private function returnPath(Request $request, bool $authPanel = false): string
+    {
+        $path = $this->urlBuilder->rawLink($request->getPathInfo());
+        if ($authPanel) {
+            $path = $request->query->getString('return', $path);
+        }
+
+        return $request->attributes->getString(PublicAuthCacheRequest::RETURN_ATTRIBUTE, PublicReturnPath::normalize($path));
     }
 
     /** @param array<string, mixed> $draft */
@@ -103,11 +112,9 @@ final readonly class PublicAuthRenderer
      * @param (\Closure(int): void)|null $expireResponseAt
      * @return array<string, mixed>
      */
-    private function dialogVariables(Request $request, ?\Closure $expireResponseAt = null): array
+    private function dialogVariables(Request $request, ?\Closure $expireResponseAt, bool $authPanel = false): array
     {
-        $returnPath = $request->attributes->getString(PublicAuthCacheRequest::RETURN_ATTRIBUTE, PublicReturnPath::normalize(
-            $request->query->getString('return', $request->getRequestUri()),
-        ));
+        $returnPath = $this->returnPath($request, $authPanel);
         $credential = $this->formToken->issueWithExpiry();
         if ($expireResponseAt !== null) {
             $expireResponseAt($credential['expires']);

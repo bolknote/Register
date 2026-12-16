@@ -224,7 +224,7 @@ final readonly class TagRepository
             ->innerJoin(ContentSchema::TABLE_NAME . ' AS c', 'c.id = ct.content_id')
             ->where('ct.content_type = :content_type')->setParameter('content_type', $contentType->value)
             ->andWhere('ct.tag_id = :tag_id')->setParameter('tag_id', $tagId)
-            ->andWhere('c.published = 1')
+            ->andWhere($contentType === ContentType::POST ? PostVisibility::condition('c') : 'c.published = 1')
             ->andWhere('c.content_type = :content_type')
             ->orderBy('c.published_at DESC', 'c.id DESC')
             ->execute()
@@ -261,7 +261,7 @@ final readonly class TagRepository
                 ->innerJoin(ContentSchema::TABLE_NAME . ' AS c', 'c.id = ct.content_id')
                 ->where('ct.content_type = :' . $parameter)
                 ->andWhere('ct.tag_id = t.id')
-                ->andWhere('c.published = 1')
+                ->andWhere($contentType === ContentType::POST ? PostVisibility::condition('c') : 'c.published = 1')
                 ->andWhere('c.content_type = :' . $parameter)
                 ->getSql() . ')';
         }

@@ -270,15 +270,21 @@ async function runGuestJourney(browser, javaScriptEnabled) {
     } finally { await context.close(); }
 }
 
-async function runPasswordCommentJourney(browser) {
+async function runPasswordCommentJourney(browser, concurrent = false) {
     database('DELETE FROM spam_rate_events');
     const context = await browser.newContext({reducedMotion: 'reduce'});
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    const text = 'Comment after password sign-in ' + browser.browserType().name();
+    const text = (concurrent ? 'Confirmed reply ' : 'Comment after password sign-in ') + browser.browserType().name();
+    const otherText = 'Unsent text in another tab ' + browser.browserType().name();
+    const other = concurrent ? await context.newPage() : null;
     try {
         await page.goto(article);
         await prepareCommentForm(page, true);
+        if (other) {
+            await other.goto(article);
+            await prepareCommentForm(other, true);
+        }
         const reply = page.locator('.comment-reply-form button').first();
         const parent = await reply.getAttribute('value');
         await reply.click();
@@ -293,6 +299,30 @@ async function runPasswordCommentJourney(browser) {
         await dialog.locator('.public-auth-status.is-error').waitFor({state: 'visible'});
         assert.equal(await page.locator('#comment-form .comment-editor-surface').textContent(), text);
         await password.locator('[name="pass"]').fill('editor-password');
+        if (other) {
+            await page.route('**/auth/password', async route => {
+                await other.locator('#comment-form .comment-editor-surface').fill(otherText);
+                await route.continue();
+            }, {times: 1});
+            await password.getByRole('button', {name: 'Sign in', exact: true}).click();
+            await page.locator('[data-comment-submit-error]').waitFor({state: 'visible'});
+            assert.equal(await page.locator('#comment-form .comment-editor-surface').textContent(), text);
+            assert.equal(await page.locator('.comment-parent-id').inputValue(), parent);
+            assert.equal(database('SELECT id FROM comments WHERE text LIKE ? OR text LIKE ?', ['%' + text + '%', '%' + otherText + '%']).length, 0);
+            await Promise.all([
+                page.waitForURL(url => url.pathname === new URL(article).pathname && /^#\d+$/.test(url.hash)),
+                page.locator('.comment-submit').click(),
+            ]);
+            await other.reload();
+            await prepareCommentForm(other, true);
+            assert.equal(await other.locator('#comment-form .comment-editor-surface').textContent(), otherText);
+            const replies = database('SELECT parent_id FROM comments WHERE text LIKE ?', ['%' + text + '%']);
+            assert.equal(replies.length, 1);
+            assert.equal(String(replies[0].parent_id), parent);
+            assert.equal(database('SELECT id FROM comments WHERE text LIKE ?', ['%' + otherText + '%']).length, 0);
+            console.log('Password comment E2E ' + browser.browserType().name() + ': preserved two independent replies during sign-in');
+            return;
+        }
         const sent = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === new URL(article).pathname);
         await password.getByRole('button', {name: 'Sign in', exact: true}).click();
         const posted = await sent;
@@ -357,6 +387,7 @@ try {
             await runGuestJourney(browser, true);
             await runGuestJourney(browser, false);
             await runPasswordCommentJourney(browser);
+            await runPasswordCommentJourney(browser, true);
         } finally { await browser.close(); }
     }
 } catch (error) {

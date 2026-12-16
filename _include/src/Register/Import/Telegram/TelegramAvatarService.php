@@ -15,12 +15,15 @@ use Register\Content\ContentId;
 use Register\Content\ContentType;
 use Register\Core\Model\UserpicSchema;
 use Register\Core\Pdo\DbLayer;
+use Register\Core\Pdo\QueryBuilder\SelectBuilder;
 use Register\Import\ExternalImportMapRepository;
 use Register\Import\ExternalImportMapSchema;
 
 /** Binds Telegram identities to pictures, filling only comments without an existing picture. */
 final readonly class TelegramAvatarService
 {
+    private const int BATCH = 128;
+
     public function __construct(
         private DbLayer $db,
         private ExternalImportMapRepository $maps,
@@ -35,19 +38,46 @@ final readonly class TelegramAvatarService
             && (int)$matches[1] <= 9_007_199_254_740_991;
     }
 
-    /** @param list<string> $authors
+    /** @param array<mixed> $data */
+    public static function commentAuthor(array $data): string
+    {
+        $author = $data['telegram']['comment']['author']['id'] ?? null;
+
+        return \is_string($author) && self::validAuthor($author) ? $author : '';
+    }
+
+    /**
+     * @param list<string> $authors
      * @return list<string>
      */
     public function requests(int $scope, array $authors = [], int $limit = 10): array
     {
-        $retry = $this->maps->forScope('telegram', (string)$scope, 'avatar_request');
+        $query = $this->missingComments($scope)
+            ->addSelect('retry.source_data AS retry_data')
+            ->leftJoin(ExternalImportMapSchema::TABLE_NAME . ' AS retry', $this->authorJoin('retry', 'avatar_request'));
+        if ($authors !== []) {
+            $parameters = [];
+            foreach ($authors as $i => $author) {
+                $parameters[] = ':author' . $i;
+                $query->setParameter('author' . $i, $author);
+            }
+
+            $query->andWhere('m.external_author IN (' . implode(', ', $parameters) . ')');
+        }
+
+        $now = time();
         $selected = [];
-        foreach ($this->missingComments($scope) as $comment) {
-            $author = $comment['author'];
-            if (($authors !== [] && !\in_array($author, $authors, true))
-                || (int)($retry[$author]['source_data']['retry_at'] ?? 0) > time()
-            ) {
+        foreach ($this->rows($query) as $row) {
+            $author = (string)$row['external_author'];
+            if (isset($selected[$author])) {
                 continue;
+            }
+
+            if ($row['retry_data'] !== null) {
+                $retry = json_decode((string)$row['retry_data'], true, 512, JSON_THROW_ON_ERROR);
+                if ((int)($retry['retry_at'] ?? 0) > $now) {
+                    continue;
+                }
             }
 
             $selected[$author] = true;
@@ -59,21 +89,34 @@ final readonly class TelegramAvatarService
         return array_keys($selected);
     }
 
-    public function fillCached(int $scope): int
+    /** @param list<int>|null $commentIds */
+    public function fillCached(int $scope, ?array $commentIds = null): int
     {
-        $avatars = $this->maps->forScope('telegram', (string)$scope, 'avatar');
-        $filled = 0;
-        foreach ($this->missingComments($scope) as $comment) {
-            $avatar = $avatars[$comment['author']] ?? null;
-            if (!\is_array($avatar) || $avatar['target_type'] !== 'userpic') {
-                continue;
-            }
+        $query = $this->missingComments($scope)
+            ->addSelect('picture.id AS picture_id')
+            ->innerJoin(ExternalImportMapSchema::TABLE_NAME . ' AS avatar', $this->authorJoin('avatar', 'avatar'))
+            ->innerJoin(UserpicSchema::TABLE_NAME . ' AS picture', 'picture.id = avatar.target_id')
+            ->andWhere("avatar.target_type = 'userpic'");
+        if ($commentIds === null) {
+            return $this->fill($query);
+        }
 
-            $picture = $this->db->select('id')->from(UserpicSchema::TABLE_NAME)
-                ->where('id = :id')->setParameter('id', $avatar['target_id'])->execute()->fetchAssoc();
-            if ($picture !== false && $this->comments->fillMissingUserpic(
-                $comment['id'], new ContentId(ContentType::from($comment['type']), $comment['content_id']), $avatar['target_id'],
-            )) {
+        $filled = 0;
+        foreach (array_chunk($commentIds, self::BATCH) as $ids) {
+            $batch = clone $query;
+            $batch->andWhere('m.target_id IN (' . implode(', ', array_map(intval(...), $ids)) . ')');
+            $filled += $this->fill($batch);
+        }
+
+        return $filled;
+    }
+
+    private function fill(SelectBuilder $query): int
+    {
+        $filled = 0;
+        foreach ($this->rows($query) as $row) {
+            $content = new ContentId(ContentType::from((string)$row['content_type']), (int)$row['content_id']);
+            if ($this->comments->fillMissingUserpic((int)$row['target_id'], $content, (int)$row['picture_id'])) {
                 ++$filled;
             }
         }
@@ -89,7 +132,7 @@ final readonly class TelegramAvatarService
         }
 
         $data = ['retry_at' => time() + 86_400];
-        $this->maps->store('telegram', (string)$scope, 'avatar_request', $author, 'comment', $comment['id'],
+        $this->maps->store('telegram', (string)$scope, 'avatar_request', $author, 'comment', (int)$comment['target_id'],
             hash('sha256', json_encode($data, JSON_THROW_ON_ERROR)), $data, time());
     }
 
@@ -109,50 +152,69 @@ final readonly class TelegramAvatarService
         $this->maps->store('telegram', (string)$scope, 'avatar', $author, 'userpic', $pictureId,
             $image['content_hash'], $data, time());
 
-        return $this->fillCached($scope);
+        return $this->fill($this->missingComments($scope)
+            ->addSelect($pictureId . ' AS picture_id')
+            ->andWhere('m.external_author = :author')->setParameter('author', $author));
     }
 
-    /** @return array{id: int, type: string, content_id: int, author: string}|null */
+    /** @return array<string, mixed>|null */
     private function firstMissing(int $scope, string $author): ?array
     {
         if (!self::validAuthor($author)) {
             throw new \UnexpectedValueException('The Telegram avatar author is invalid.');
         }
 
-        foreach ($this->missingComments($scope) as $comment) {
-            if ($comment['author'] === $author) {
-                return $comment;
-            }
-        }
+        $row = $this->missingComments($scope)
+            ->andWhere('m.external_author = :author')->setParameter('author', $author)
+            ->limit(1)->execute()->fetchAssoc();
 
-        return null;
+        return $row === false ? null : $row;
     }
 
-    /** @return list<array{id: int, type: string, content_id: int, author: string}> */
-    private function missingComments(int $scope): array
+    /**
+     * @param literal-string $alias
+     * @param literal-string $entity
+     */
+    private function authorJoin(string $alias, string $entity): string
     {
-        $rows = $this->db->select('c.id, c.content_type, c.content_id, m.source_data')
+        return "$alias.source = m.source AND $alias.external_scope = m.external_scope"
+            . " AND $alias.entity_type = '$entity' AND $alias.external_id = m.external_author";
+    }
+
+    private function missingComments(int $scope): SelectBuilder
+    {
+        return $this->db->select('m.target_id, m.external_id, m.external_author, c.content_type, c.content_id')
             ->from(ExternalImportMapSchema::TABLE_NAME . ' AS m')
             ->innerJoin(CommentSchema::TABLE_NAME . ' AS c', 'c.id = m.target_id')
-            ->where('m.source = :source')->setParameter('source', 'telegram')
+            ->where("m.source = 'telegram' AND m.entity_type = 'comment' AND m.target_type = 'comment'")
             ->andWhere('m.external_scope = :scope')->setParameter('scope', (string)$scope)
-            ->andWhere('m.entity_type = :entity')->setParameter('entity', 'comment')
-            ->andWhere('m.target_type = :target')->setParameter('target', 'comment')
+            ->andWhere("m.external_author <> ''")
             ->andWhere('c.userpic_id IS NULL')->andWhere('c.deleted = 0')
-            ->orderBy('c.id')->execute()->fetchAssocAll();
-        $result = [];
-        foreach ($rows as $row) {
-            $data = json_decode((string)$row['source_data'], true, 512, JSON_THROW_ON_ERROR);
-            $author = $data['telegram']['comment']['author']['id'] ?? null;
-            if (!\is_string($author) || !self::validAuthor($author)) {
-                continue;
+            ->orderBy('m.target_id', 'm.external_id');
+    }
+
+    /** @return \Generator<int, array<string, mixed>> */
+    private function rows(SelectBuilder $query): \Generator
+    {
+        $query->limit(self::BATCH)
+            ->andWhere('(m.target_id, m.external_id) > (:last_id, :last_external)')
+            ->setParameter('last_id', 0)->setParameter('last_external', '');
+        do {
+            $rows = $query->execute()->fetchAssocAll();
+            foreach ($rows as $row) {
+                yield $row;
             }
 
-            $result[] = ['id' => (int)$row['id'], 'type' => (string)$row['content_type'],
-                'content_id' => (int)$row['content_id'], 'author' => $author];
-        }
+            if (\count($rows) < self::BATCH) {
+                return;
+            }
 
-        return $result;
+            // Filling a picture removes that row from the next result set.
+            // Seek past the last mapping instead of skipping rows by offset.
+            $last = $rows[self::BATCH - 1];
+            $query->setParameter('last_id', (int)$last['target_id'])
+                ->setParameter('last_external', $last['external_id']);
+        } while (true);
     }
 
     /** @param array{storage_key: string, content_hash: string, mime_type: string, width: int, height: int, byte_size: int} $image */

@@ -114,7 +114,7 @@ final readonly class ContentStatisticsRepository
             ->addSelect('COALESCE(SUM((' . $this->visibleCommentCountSql($type, 'content.id') . ')), 0) AS comment_count')
             ->from(ContentSchema::TABLE_NAME . ' AS content')
             ->where("content.content_type = '" . $type . "'")
-            ->andWhere('content.published = 1')
+            ->andWhere(PostVisibility::condition('content'))
             ->execute()
             ->fetchAssoc()
         ;

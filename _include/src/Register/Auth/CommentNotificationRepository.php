@@ -11,6 +11,7 @@ namespace Register\Auth;
 
 use Register\Content\ContentId;
 use Register\Content\ContentType;
+use Register\Content\PostVisibility;
 use Register\Core\Framework\StatefulServiceInterface;
 use Register\Core\Model\AuthenticatedPublicUser;
 use Register\Core\Pdo\DbLayer;
@@ -257,7 +258,7 @@ final class CommentNotificationRepository implements StatefulServiceInterface
             . ' LEFT JOIN ' . $prefix . 'comment_notification_reads AS nr'
             . ' ON nr.user_id = :read_user_id AND nr.comment_id = c.id'
             . ' WHERE c.deleted = 0'
-            . ' AND content_item.published = 1'
+            . ' AND ' . PostVisibility::forPostsAndPages('content_item')
             . ' AND nr.comment_id IS NULL'
             . ' AND (c.user_id IS NULL OR c.user_id <> :own_user_id)'
             . " AND (c.email = '' OR LOWER(c.email) <> LOWER(:own_email))"

@@ -16,7 +16,62 @@ function response(data, creating, draft, revision = 2) {
         ...(creating ? {id: 10, url: '/saved-draft', action_url: '/_inplace/post/10', token: 'fixture'} : {})};
 }
 
+async function replayCreatedDraft(browser, origin, matched) {
+    const page = await browser.newPage({reducedMotion: 'reduce'});
+    page.setDefaultTimeout(10000);
+    try {
+        await page.route('**/_inplace/tags', route => route.fulfill({json: {tags: []}}));
+        const requests = holdRequests(page, '**/_inplace/post/*');
+        await requests.installed;
+        await page.goto(origin + '/recovery.html?draft-tools=1');
+        await page.getByRole('button', {name: 'New post', exact: true}).click();
+        const card = page.locator('.post-card.is-editing');
+        const title = card.locator('[data-post-inplace-title]');
+        const body = card.locator('[data-post-inplace-body]');
+        const save = card.getByRole('button', {name: 'Save draft', exact: true});
+        await title.fill('First title');
+        await body.fill('First draft.');
+        await save.click();
+        const first = await requests.next();
+        const data = await formData(first);
+        await first.abort('failed');
+        const retry = await requests.next();
+        assert.equal((await formData(retry)).get('request_id'), data.get('request_id'));
+        data.set('body', 'Revision from another tab.');
+        data.set('title', 'Revised title');
+        await retry.fulfill({json: {...response(data, true, true), replayed: true, request_matched: matched,
+            tags: [{name: 'revised', url: '/tags/revised/'}]}});
+        await page.locator('.post-card.is-draft-preview.is-editing[data-post-id="10"]').waitFor();
+        await page.waitForFunction(() => !document.querySelector('[data-post-save-state]'));
+        assert.equal(await title.textContent(), data.get('title'));
+        assert.equal(await body.textContent(), data.get('body'));
+        if (!matched) {
+            const notice = page.locator('.post-recovery-notice');
+            assert.match(await notice.textContent(), /newer version/u);
+            assert.match(await notice.textContent(), /First title/u);
+            await notice.getByRole('button', {name: 'Restore text'}).click();
+            assert.equal(await body.textContent(), 'First draft.');
+            assert.equal(await title.textContent(), 'First title');
+            return;
+        }
+        await body.click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(' Last edit.');
+        await save.click();
+        const edit = await requests.next();
+        const changes = await formData(edit);
+        assert.equal(changes.get('revision'), '2');
+        assert.equal(changes.get('body'), 'Revision from another tab. Last edit.');
+        assert.equal(changes.get('title'), 'Revised title');
+        assert.equal(changes.get('tags'), 'revised');
+        assert.equal(changes.get('slug'), 'saved-draft');
+        await edit.fulfill({json: response(changes, false, true, 3)});
+    } finally { await page.close(); }
+}
+
 export async function runDraftTimeRegressions(browser, origin) {
+    await replayCreatedDraft(browser, origin, true);
+    await replayCreatedDraft(browser, origin, false);
     const page = await browser.newPage({viewport: {width: 1280, height: 800}, reducedMotion: 'reduce', timezoneId: 'Europe/Moscow'});
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));

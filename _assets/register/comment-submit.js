@@ -118,16 +118,26 @@
         return latest;
     }
 
+    function snapshot(form) {
+        const text = window.RegisterCommentEditor?.html(form) ?? source(form)?.value ?? '';
+        return {text, id: value(form, '.comment-form-id'), name: value(form, '#comment-name'),
+            email: value(form, '#comment-email'), parent: value(form, '.comment-parent-id'),
+            number: value(form, '.comment-reply-number'), replyName: value(form, '.comment-reply-name'),
+            subscribed: !!form.querySelector('#subscribed')?.checked};
+    }
+
+    function sameComment(draft, confirmed) {
+        // After login the account replaces the guest's name and email.
+        return !!draft && !!confirmed && draft.id === confirmed.id && draft.text === confirmed.text
+            && draft.parent === confirmed.parent && draft.subscribed === confirmed.subscribed;
+    }
+
     function save(form) {
         // Observe persisted versions before assigning a new one, including after
         // a reload or a backwards clock correction. Failed writes keep old copies.
         read(path(form));
         lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
-        const text = window.RegisterCommentEditor?.html(form) ?? source(form)?.value ?? '';
-        const data = {text, savedAt: lastSavedAt, id: value(form, '.comment-form-id'), name: value(form, '#comment-name'),
-            email: value(form, '#comment-email'), parent: value(form, '.comment-parent-id'),
-            number: value(form, '.comment-reply-number'), replyName: value(form, '.comment-reply-name'),
-            subscribed: !!form.querySelector('#subscribed')?.checked};
+        const data = {...snapshot(form), savedAt: lastSavedAt};
         drafts.set(path(form), data);
         let stored = false;
         for (const kind of ['localStorage', 'sessionStorage']) {
@@ -260,7 +270,7 @@
         }
     });
 
-    function restore(form, data) {
+    function restore(form, data, autosave = true) {
         if (!data || data.id !== value(form, '.comment-form-id') || typeof data.text !== 'string') return;
         const restoreText = !source(form).value;
         if (restoreText) {
@@ -276,7 +286,7 @@
         if (subscribed && typeof data.subscribed === 'boolean') subscribed.checked = data.subscribed;
         // Sync the rich editor and autosave only after the complete snapshot is
         // restored; an early input event would persist blank identity/reply fields.
-        if (restoreText) source(form).dispatchEvent(new Event('input', {bubbles: true}));
+        if (restoreText) source(form).dispatchEvent(new Event('input', {bubbles: autosave}));
     }
 
     function restoreGuestIdentity(form) {
@@ -291,6 +301,17 @@
         return wasHidden;
     }
 
+    function submissionError(form, message) {
+        let error = form.querySelector('[data-comment-submit-error]');
+        if (!error) {
+            error = document.createElement('p');
+            error.dataset.commentSubmitError = '';
+            error.setAttribute('role', 'alert');
+            form.prepend(error);
+        }
+        error.textContent = message;
+    }
+
     function enhance() {
         enhanceDeferred();
         const form = document.querySelector('form[data-comment-submit-flow]');
@@ -301,7 +322,24 @@
         if (sentPath) {
             try { clearPath(decodeURIComponent(sentPath)); } catch (_) { /* Ignore an invalid receipt. */ }
         } else if (sent) clearSent(sent);
-        restore(form, read(path(form)));
+        const url = new URL(location.href);
+        const marker = url.searchParams.get('comment_send');
+        let intent;
+        if (marker) {
+            try {
+                const stored = JSON.parse(sessionStorage.getItem(intentKey) || 'null');
+                if (stored?.nonce === marker && stored.path === path(form)) {
+                    sessionStorage.removeItem(intentKey);
+                    intent = stored;
+                }
+            } catch (_) { /* Do not send without a matching, single-use intent. */ }
+            setUrlParameter(url, 'comment_send', null);
+            history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+        }
+        const latest = read(path(form));
+        const confirmed = intent?.draft;
+        // Restore this tab's confirmed reply without writing over another tab's draft.
+        restore(form, confirmed ?? latest, !confirmed);
         const parent = value(form, '.comment-parent-id');
         const link = parent && document.querySelector(`.comment-reply[data-reply-comment="${CSS.escape(parent)}"]`);
         const cancel = form.closest('.comment-form-block').querySelector('.comment-reply-cancel');
@@ -324,18 +362,18 @@
                 identity.querySelectorAll('input').forEach(input => { input.disabled = true; });
             }
         }
-        const url = new URL(location.href);
-        const marker = url.searchParams.get('comment_send');
-        if (!marker) return;
-        let intent;
-        try { intent = JSON.parse(sessionStorage.getItem(intentKey) || 'null'); sessionStorage.removeItem(intentKey); } catch (_) { /* Do not send without a matching intent. */ }
-        setUrlParameter(url, 'comment_send', null);
-        history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-        if (!link?.hidden && intent?.nonce === marker && intent.path === path(form) && authenticated(form) && source(form).value) {
-            requestAnimationFrame(() => {
-                if (form.isConnected && value(form, '.comment-parent-id') === parent) form.requestSubmit();
-            });
-        }
+        if (!intent || !authenticated(form)) return;
+        requestAnimationFrame(() => {
+            if (!form.isConnected) return;
+            if (authenticated(form) && intent.path === path(form) && source(form).value
+                && (!parent || (link?.isConnected && !link.hidden))
+                && sameComment(latest, confirmed) && sameComment(read(intent.path), confirmed)
+                && sameComment(snapshot(form), confirmed)) {
+                form.requestSubmit();
+            } else {
+                submissionError(form, form.dataset.commentReview);
+            }
+        });
     }
 
     document.addEventListener('submit', event => {
@@ -349,7 +387,7 @@
             const nonce = target.searchParams.get('comment_send');
             try {
                 if (!save(comment) || !nonce) throw new Error('No recoverable draft');
-                sessionStorage.setItem(intentKey, JSON.stringify({nonce, path: path(comment)}));
+                sessionStorage.setItem(intentKey, JSON.stringify({nonce, path: path(comment), draft: drafts.get(path(comment))}));
             } catch (_) {
                 event.preventDefault(); event.stopImmediatePropagation();
                 window.RegisterPublicAuth?.error(comment.dataset.commentStorageError);
@@ -368,9 +406,7 @@
         }
         event.preventDefault();
         if (!text.trim()) {
-            let error = form.querySelector('[data-comment-submit-error]');
-            if (!error) { error = document.createElement('p'); error.dataset.commentSubmitError = ''; error.setAttribute('role', 'alert'); form.prepend(error); }
-            error.textContent = form.dataset.commentEmpty;
+            submissionError(form, form.dataset.commentEmpty);
             window.RegisterCommentEditor?.focus(form) || source(form)?.focus();
             return;
         }

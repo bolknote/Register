@@ -12,6 +12,7 @@ declare(strict_types = 1);
 
 namespace Register\Module\Blog\Controller;
 
+use Register\Content\PostVisibility;
 use Register\Comment\ContentCommentRenderer;
 use Register\Comment\CommentAgePolicy;
 use Register\Content\ContentId;
@@ -118,13 +119,13 @@ class PostPageController extends BlogController
         $template->setLink('up', $this->blogUrlBuilder->main());
         $editor = $this->inplaceControls->editorForCreate($request);
         $now = time();
-        $publicVisibility = 'published = 1 AND published_at IS NOT NULL AND published_at <= :post_visible_at';
+        $publicVisibility = PostVisibility::condition(now: $now);
         $visibility = $publicVisibility;
         if ($editor !== null) {
             $ownerVisibility = $editor->canEditSite ? '1 = 1' : 'author_id = :post_editor_id';
             $visibility = '(' . $publicVisibility . ') OR ((' . $ownerVisibility . ') AND ('
                 . 'published = 0'
-                . ' OR (published = 1 AND published_at > :post_visible_at)'
+                . ' OR (published = 1 AND published_at > ' . $now . ')'
                 . '))';
         }
 
@@ -142,7 +143,6 @@ class PostPageController extends BlogController
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
             ->andWhere('slug = :url')->setParameter('url', $url)
             ->andWhere('(' . $visibility . ')')
-            ->setParameter('post_visible_at', $now)
         ;
         if ($editor !== null && !$editor->canEditSite) {
             $query->setParameter('post_editor_id', $editor->id);

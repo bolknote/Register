@@ -14,6 +14,7 @@ use Register\Schema\AnalyticsBlogSchemaMigration;
 use Register\Schema\AnalyticsWebVitalsSchemaMigration;
 use Register\Module\BaseModuleInstaller;
 use Register\Module\BaseModuleRegistry;
+use Register\Schema\BulkPublicationSchemaMigration;
 use Register\Schema\CommentPrivacySchemaMigration;
 use Register\Schema\CommentConfirmationReceiptSchemaMigration;
 use Register\Schema\ContentAuthorIndexSchemaMigration;
@@ -25,6 +26,7 @@ use Register\Schema\ContentViewSpoolSchemaMigration;
 use Register\Schema\PendingCommentSpamSchemaMigration;
 use Register\Schema\PendingCommentRecoverySchemaMigration;
 use Register\Schema\ExternalImportSchemaMigration;
+use Register\Schema\ExternalAuthorSchemaMigration;
 use Register\Schema\FuturePublicationSchemaMigration;
 use Register\Schema\PublicAuthSchemaMigration;
 use Register\Schema\QueueLeaseSchemaMigration;
@@ -170,6 +172,14 @@ final readonly class SchemaModule implements ContainerModuleInterface
         $container->set(
             ContentIdentitySchemaMigration::class,
             static fn(Container $container): ContentIdentitySchemaMigration => new ContentIdentitySchemaMigration($container->get(ContentViewSpool::class)),
+            [SchemaMigrationInterface::class],
+        );
+        $container->set(ExternalAuthorSchemaMigration::class, new ExternalAuthorSchemaMigration(), [SchemaMigrationInterface::class]);
+        $container->set(
+            BulkPublicationSchemaMigration::class,
+            static fn(Container $container): BulkPublicationSchemaMigration => new BulkPublicationSchemaMigration(
+                $container->get(FuturePublicationSchemaMigration::class),
+            ),
             [SchemaMigrationInterface::class],
         );
         $container->set(SchemaMigrator::class, fn(Container $container): SchemaMigrator => new SchemaMigrator(

@@ -9,6 +9,7 @@ declare(strict_types = 1);
 
 namespace Register\Module\Blog\Model;
 
+use Register\Content\PostVisibility;
 use Register\Comment\CommentRepository;
 use Register\Comment\CommentSchema;
 use Register\Content\ContentId;
@@ -46,7 +47,6 @@ readonly class PostProvider
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
             ->andWhere($this->visibilityCondition($editor))
-            ->setParameter('post_visible_at', time())
         ;
         $this->bindEditor($query, $editor);
 
@@ -63,9 +63,7 @@ readonly class PostProvider
                 ->select('author_id')
                 ->from(ContentSchema::TABLE_NAME)
                 ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-                ->andWhere('published = 1')
-                ->andWhere('published_at IS NOT NULL')
-                ->andWhere('published_at <= :post_visible_at')->setParameter('post_visible_at', time())
+                ->andWhere(PostVisibility::condition())
                 ->andWhere('author_id IS NOT NULL')
                 ->groupBy('author_id')
                 ->limit(2)
@@ -85,9 +83,7 @@ readonly class PostProvider
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
             ->andWhere('slug = :slug')->setParameter('slug', $slug)
-            ->andWhere('published = 1')
-            ->andWhere('published_at IS NOT NULL')
-            ->andWhere('published_at <= :post_visible_at')->setParameter('post_visible_at', time())
+            ->andWhere(PostVisibility::condition())
             ->execute()
             ->result() > 0;
     }
@@ -102,9 +98,7 @@ readonly class PostProvider
             ->select('title', 'slug AS url')
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('published = 1')
-            ->andWhere('published_at IS NOT NULL')
-            ->andWhere('published_at <= :post_visible_at')->setParameter('post_visible_at', time())
+            ->andWhere(PostVisibility::condition())
             ->orderBy('published_at DESC')
             ->execute()
         ;
@@ -162,7 +156,6 @@ readonly class PostProvider
             ->where('p.content_type = :post_content_type')
             ->setParameter('post_content_type', ContentType::POST->value)
             ->andWhere($this->visibilityCondition($editor, 'p'))
-            ->setParameter('post_visible_at', time())
             ->setParameter('comment_content_type', ContentType::POST->value)
             ->orderBy('create_time DESC')
             ->limit($postsNum)
@@ -236,9 +229,7 @@ readonly class PostProvider
             ->select('slug')
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('published = 1')
-            ->andWhere('published_at IS NOT NULL')
-            ->andWhere('published_at <= :post_visible_at')->setParameter('post_visible_at', time())
+            ->andWhere(PostVisibility::condition())
             ->orderBy('id')
             ->limit(1)
             ->offset(random_int(0, $count - 1))
@@ -274,9 +265,7 @@ readonly class PostProvider
                 ->from(ContentSchema::TABLE_NAME . ' AS p')
                 ->where("p.content_type = '" . ContentType::POST->value . "'")
                 ->andWhere('p.series IN (' . implode(',', array_fill(0, \count($labels), '?')) . ')')
-                ->andWhere('p.published = 1')
-                ->andWhere('p.published_at IS NOT NULL')
-                ->andWhere('p.published_at <= ' . time())
+                ->andWhere(PostVisibility::condition('p'))
                 ->execute(array_keys($labels))
             ;
             $rows = [];
@@ -336,11 +325,12 @@ readonly class PostProvider
         return $this->commentRepository->count(ContentId::post($postId), $includeHidden);
     }
 
+    /** @param literal-string $alias */
     private function visibilityCondition(?AuthenticatedPublicUser $editor, string $alias = ''): string
     {
         $prefix = $alias === '' ? '' : $alias . '.';
-        $public = $prefix . 'published = 1 AND ' . $prefix . 'published_at IS NOT NULL'
-            . ' AND ' . $prefix . 'published_at <= :post_visible_at';
+        $now = time();
+        $public = PostVisibility::condition($alias, $now);
         if (!$editor instanceof AuthenticatedPublicUser) {
             return '(' . $public . ')';
         }
@@ -348,7 +338,7 @@ readonly class PostProvider
         $owner = $editor->canEditSite ? '1 = 1' : $prefix . 'author_id = :post_editor_id';
         $scheduled = '(' . $prefix . 'published = 0 AND ' . $prefix . 'scheduled_at > 0)';
         $legacyFuture = '(' . $prefix . 'published = 1 AND ' . $prefix
-            . 'published_at > :post_visible_at)';
+            . 'published_at > ' . $now . ')';
 
         return '((' . $public . ') OR ((' . $owner . ') AND (' . $scheduled . ' OR ' . $legacyFuture . ')))';
     }

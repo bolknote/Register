@@ -247,6 +247,7 @@ return [
     'We will send a link to confirm and send your comment.' => 'We will send a link to confirm and send your comment.',
     'Get confirmation link' => 'Get confirmation link',
     'Send comment' => 'Send comment',
+    'The draft changed during sign-in. Review your comment before sending.' => 'The draft changed during sign-in. Review your comment before sending.',
     'Write your comment before sending.' => 'Write your comment before sending.',
     'Unable to save your comment in this browser. Keep this page open and try again.' => 'Unable to save your comment in this browser. Keep this page open and try again.',
 ];

@@ -379,7 +379,7 @@ final class ContentViewRepository implements StatefulServiceInterface, ContentVi
             ->select('id, featured, published_at')
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('published = 1')
+            ->andWhere(PostVisibility::condition())
             ->execute()
             ->fetchAssocAll()
         ;

@@ -9,6 +9,7 @@ declare(strict_types = 1);
 
 namespace Register\Url;
 
+use Register\Content\PostVisibility;
 use Register\Content\ContentId;
 use Register\Content\ContentSchema;
 use Register\Content\ContentType;
@@ -169,7 +170,7 @@ final readonly class ContentUrlAliasRepository
             ->innerJoin(ContentSchema::TABLE_NAME . ' AS content', 'content.id = alias.content_id')
             ->where('alias.path = :path')->setParameter('path', $path)
             ->andWhere('content.content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
-            ->andWhere('content.published = 1')
+            ->andWhere(PostVisibility::condition('content'))
             ->execute()
             ->result()
         ;

@@ -26,6 +26,7 @@ use Register\Import\Telegram\TelegramLiveReactionService;
 use Register\Import\Telegram\TelegramLiveMediaController;
 use Register\Import\Telegram\TelegramMediaUploadStorage;
 use Register\Import\Telegram\TelegramAvatarController;
+use Register\Import\Telegram\TelegramAvatarService;
 use Register\Import\Telegram\TelegramAvatarStorage;
 use Register\Import\ExternalImportMapRepository;
 use Register\Module\Reactions\ReactionAggregateSchema;
@@ -824,6 +825,63 @@ final class TelegramLiveImportCest
         }
 
         $I->assertSame(2, $I->grabService(CommentRepository::class)->count(ContentId::post($id), true));
+    }
+
+    public function avatarLookupStopsEarlyAndSeeksPastRepeatedAndUnavailableAuthors(\IntegrationTester $I): void
+    {
+        $this->post($I);
+        $this->enable($I);
+        $snapshot = $this->snapshot();
+        $last = array_pop($snapshot['messages']);
+        for ($i = 3; $i <= 135; ++$i) {
+            $snapshot['messages'][] = array_replace($snapshot['messages'][1], ['id' => $i, 'bot_update_id' => 100 + $i]);
+        }
+
+        $snapshot['messages'][] = array_replace($last, ['id' => 136, 'bot_update_id' => 236, 'reply_to_message_id' => 1]);
+        $root = array_shift($snapshot['messages']);
+        foreach (array_chunk($snapshot['messages'], 64) as $batch) {
+            $snapshot['messages'] = [$root, ...$batch];
+            $this->send($I, $snapshot);
+            $I->seeResponseCodeIs(200);
+        }
+
+        $avatars = $I->grabService(TelegramAvatarService::class);
+        $pdo = $I->grabService(\PDO::class);
+        $pdo->cleanLogs();
+
+        $I->assertSame(['user22'], $avatars->requests(123, [], 1));
+        $queries = $pdo->cleanLogs();
+        $I->assertCount(1, $queries);
+        $I->assertStringContainsString('LIMIT 128', $queries[0]['template']);
+        $I->assertStringNotContainsString('m.source_data', $queries[0]['template']);
+        $I->assertSame(['user33'], $avatars->requests(123, ['user33']));
+        $I->assertSame([], $avatars->requests(123, ['user999']));
+        $I->assertSame(['user22', 'user33'], $avatars->requests(123));
+
+        $avatars->unavailable(123, 'user22');
+        $I->assertSame(['user33'], $avatars->requests(123));
+        $png = (string)file_get_contents(__DIR__ . '/../_resources/telegram-media/photo.png');
+        $I->assertSame(134, $avatars->accept(123, 'user22', 'photo22', $png));
+        $I->assertSame(['user33'], $avatars->requests(123));
+    }
+
+    public function acceptingAnAvatarDoesNotFillAnotherAuthorsCachedPicture(\IntegrationTester $I): void
+    {
+        $id = $this->post($I);
+        $this->enable($I);
+        $this->send($I, $this->snapshot());
+        $I->seeResponseCodeIs(200);
+        $avatars = $I->grabService(TelegramAvatarService::class);
+        $comments = $I->grabService(CommentRepository::class)->findForContent(ContentId::post($id));
+        $png = (string)file_get_contents(__DIR__ . '/../_resources/telegram-media/photo.png');
+        $I->assertSame(1, $avatars->accept(123, 'user33', 'photo33', $png));
+        $I->grabService(DbLayer::class)->update(\Register\Comment\CommentSchema::TABLE_NAME)
+            ->set('userpic_id', 'NULL')->where('id = :id')->setParameter('id', $comments[1]->id)->execute();
+        $I->assertSame(1, $avatars->accept(123, 'user22', 'photo22', $png));
+        $I->assertSame(['user33'], $avatars->requests(123));
+        $I->assertSame(0, $avatars->fillCached(123, [$comments[0]->id]));
+        $I->assertSame(1, $avatars->fillCached(123, [$comments[1]->id]));
+        $I->assertSame([], $avatars->requests(123));
     }
 
     public function avatarDeliveryFillsOldCommentsAndJsonReimportKeepsExistingPictures(\IntegrationTester $I): void

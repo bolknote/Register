@@ -85,9 +85,11 @@ final readonly class ExternalImportMapRepository
         array  $sourceData,
         int    $now,
         ?int   $createdAt = null,
+        string $externalAuthor = '',
     ): void {
         $this->validateIdentity($source, $scope, $entityType, $externalId);
         if (preg_match('/^[a-z][a-z0-9_-]{0,31}$/D', $targetType) !== 1
+            || \strlen($externalAuthor) > 32
             || $targetId <= 0
             || preg_match('/^[a-f0-9]{64}$/D', $sourceHash) !== 1
             || $now < 0
@@ -101,6 +103,7 @@ final readonly class ExternalImportMapRepository
             ->setKey('external_scope', ':external_scope')->setParameter('external_scope', $scope)
             ->setKey('entity_type', ':entity_type')->setParameter('entity_type', $entityType)
             ->setKey('external_id', ':external_id')->setParameter('external_id', $externalId)
+            ->setValue('external_author', ':external_author')->setParameter('external_author', $externalAuthor)
             ->setValue('target_type', ':target_type')->setParameter('target_type', $targetType)
             ->setValue('target_id', ':target_id')->setParameter('target_id', $targetId)
             ->setValue('source_hash', ':source_hash')->setParameter('source_hash', $sourceHash)
