@@ -124,6 +124,7 @@ class Integration extends AbstractBrowserModule
         $this->clearConfigCache();
         $this->pdo->beginTransaction();
         $this->session->clear();
+        $this->cookieJar?->clear();
         $this->spamResponses  = [];
         $this->moderatorMails = [];
         $this->subscriberMails = [];
