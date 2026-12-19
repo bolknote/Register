@@ -88,7 +88,7 @@ async function compactReplyRegressions(browser, origin) {
         assert.equal(await second.isVisible(), true);
         assert.equal(await page.locator('#comment-form-title').isVisible(), false);
         assert.equal(await page.locator('#comment-text-label').evaluate(label => label.offsetWidth), 1);
-        assert.equal(await page.locator('.comment-reply-target').getAttribute('href'), '#7');
+        assert.equal(await page.locator('.comment-reply-target').getAttribute('href'), '#comment-12');
         assert.equal(await page.locator('.comment-reply-target').textContent(), 'Recipient');
         assert.equal(await page.locator('.comment-reply-cancel').textContent(), 'Отменить ответ');
         assert.equal(await editor.evaluate(el => document.activeElement === el), true);
@@ -116,7 +116,7 @@ async function compactReplyRegressions(browser, origin) {
         }
         await page.reload();
         assert.equal(await page.locator('[data-comment-id="13"] > #add-comment[data-replying]').count(), 1);
-        assert.equal(await page.locator('.comment-reply-target').getAttribute('href'), '#8');
+        assert.equal(await page.locator('.comment-reply-target').getAttribute('href'), '#comment-13');
         assert.equal(await help.isVisible(), true);
         await page.locator('.comment-reply-cancel').click();
         assert.equal(await editor.textContent(), 'A reply draft');

@@ -55,7 +55,7 @@ $moderationMenuId = 'comment-tools-menu-' . $id;
     <?php if ($isDeleted): ?>
         <div class="comment-tombstone">
             <span><?php echo $trans('Comment deleted'); ?></span>
-            <a class="comment-permalink" href="#<?php echo $i; ?>" aria-label="<?php echo $trans('Comment permalink', ['%number%' => $i]); ?>">№&nbsp;<?php echo $i; ?></a>
+            <a class="comment-permalink" href="#comment-<?php echo $id; ?>" aria-label="<?php echo $trans('Comment permalink', ['%number%' => $i]); ?>">№&nbsp;<?php echo $i; ?></a>
         </div>
     <?php else: ?>
     <?php if ($moderationData !== null): ?>
@@ -187,14 +187,14 @@ $moderationMenuId = 'comment-tools-menu-' . $id;
         <?php if ($isPreview): ?>
             <time datetime="<?php echo gmdate(DATE_ATOM, (int)$time); ?>" data-local-time="datetime" data-locale="<?php echo register_htmlencode($trans('locale')); ?>"><?php echo $dateAndTime((int)$time); ?></time>
         <?php else: ?>
-            <a class="comment-permalink" href="#<?php echo $i; ?>" aria-label="<?php echo $trans('Comment permalink', ['%number%' => $i]); ?>">
+            <a class="comment-permalink" href="#comment-<?php echo $id; ?>" aria-label="<?php echo $trans('Comment permalink', ['%number%' => $i]); ?>">
                 <time datetime="<?php echo gmdate(DATE_ATOM, (int)$time); ?>" data-local-time="datetime" data-locale="<?php echo register_htmlencode($trans('locale')); ?>"><?php echo $dateAndTime((int)$time); ?></time><span aria-hidden="true">, </span><span>№&nbsp;<?php echo $i; ?></span>
             </a>
         <?php endif; ?>
     </header>
     <div class="comment-body">
         <?php if ($show_addressee && $parent !== null && $parent['nick'] !== ''): ?>
-            <a class="comment-addressee" href="#<?php echo $parent['i']; ?>"><?php echo StringHelper::nameHtml($parent['nick']); ?>,</a>
+            <a class="comment-addressee" href="#comment-<?php echo $parent['id']; ?>"><?php echo StringHelper::nameHtml($parent['nick']); ?>,</a>
         <?php endif; ?>
         <?php
         echo \Register\Core\Comment\CommentHtml::render($text, $trans('Wrote'), [

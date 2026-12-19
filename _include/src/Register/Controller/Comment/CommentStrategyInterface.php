@@ -39,8 +39,6 @@ interface CommentStrategyInterface
 
     public function notifySubscribers(int $commentId): void;
 
-    public function getHashForPublishedComment(int $targetId): ?string;
-
     public function getRecentComment(string $hash, string $ip): ?CommentDto;
 
     public function publishComment(int $commentId): void;

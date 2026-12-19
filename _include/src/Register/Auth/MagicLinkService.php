@@ -131,9 +131,9 @@ final readonly class MagicLinkService implements PendingEmailCommentServiceInter
     }
 
     /**
-     * @return array{user_id: int, return_path: string, comment_id: int|null, published: bool}
+     * @return array{user_id: int, return_path: string, comment_id: int|null, published: bool, draft_version: string}
      */
-    public function consume(string $token): array
+    public function consume(string $token, ?PendingCommentRecovery $recovery = null): array
     {
         if (preg_match('/^[A-Za-z0-9_-]{40,100}$/D', $token) !== 1) {
             throw new \RuntimeException('The sign-in link is invalid or has expired.');
@@ -141,11 +141,11 @@ final readonly class MagicLinkService implements PendingEmailCommentServiceInter
 
         // Claiming the link, creating the identity, saving the comment and queuing its
         // notifications must either all succeed or leave the same link available to retry.
-        return $this->transaction->run(fn(): array => $this->consumeAtomically($token));
+        return $this->transaction->run(fn(): array => $this->consumeAtomically($token, $recovery));
     }
 
-    /** @return array{user_id: int, return_path: string, comment_id: int|null, published: bool} */
-    private function consumeAtomically(string $token): array
+    /** @return array{user_id: int, return_path: string, comment_id: int|null, published: bool, draft_version: string} */
+    private function consumeAtomically(string $token, ?PendingCommentRecovery $recovery): array
     {
         $row = $this->repository->consumeMagicLink($token);
         if ($row === null) {
@@ -179,7 +179,7 @@ final readonly class MagicLinkService implements PendingEmailCommentServiceInter
             }
 
             if (!$target->commentsAllowed) {
-                throw new \RuntimeException('Comments on this post are closed.');
+                throw new \InvalidArgumentException($this->translator->trans('Comment discussion closed'));
             }
 
             $parentId = isset($row['parent_id']) ? (int)$row['parent_id'] : null;
@@ -232,6 +232,7 @@ final readonly class MagicLinkService implements PendingEmailCommentServiceInter
             'user_id'     => $userId,
             'return_path' => PublicReturnPath::normalize((string)$row['return_path']),
             'comment_id'  => $commentId,
+            'draft_version' => $recovery?->versionFor((string)($row['recovery_hash'] ?? '')) ?? '',
             'published'   => $published,
         ];
     }

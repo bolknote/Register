@@ -109,6 +109,35 @@ final class CommentAgeCest
         $I->assertSame(0, (int)$db->select('COUNT(*)')->from(CommentSchema::TABLE_NAME)->where('content_id = :id')->setParameter('id', $postId)->execute()->result());
     }
 
+    public function emailConfirmationRechecksPageAndAncestorVisibilityAndComments(\IntegrationTester $I): void
+    {
+        $I->setConfigValue(PublicAuthSettings::EMAIL_ENABLED_CONFIG_KEY, '1');
+        $page = $this->insertContent($I, 'page-confirmation', 1, ContentType::PAGE);
+        $I->sendPost('/page-confirmation', [
+            'name' => 'Reader', 'email' => 'reader@example.test', 'text' => 'Pending page reply',
+        ]);
+        $I->seeResponseCodeIs(302);
+        preg_match('~https?://[^\s]+/auth/email/callback\?token=[A-Za-z0-9_-]+~', $I->grabPublicAuthMails()[0]['message'], $links);
+        $I->assertNotEmpty($links);
+        /** @var DbLayer $db */
+        $db = $I->grabService(DbLayer::class);
+        foreach ([[$page, 'comments_enabled'], [$page, 'published'], [1, 'published']] as [$id, $field]) {
+            $db->update(ContentSchema::TABLE_NAME)->set($field, '0')->where('id = :id')->setParameter('id', $id)->execute();
+            $I->amOnPage($links[0]);
+            $I->seeResponseCodeIs(422);
+            $I->see('This discussion is closed.');
+            $I->assertSame(0, (int)$db->select('COUNT(*)')->from(CommentSchema::TABLE_NAME)
+                ->where('content_id = :id')->setParameter('id', $page)->execute()->result());
+            $db->update(ContentSchema::TABLE_NAME)->set($field, '1')->where('id = :id')->setParameter('id', $id)->execute();
+        }
+
+        // Reopening the page lets the same unconsumed link finish the original submission.
+        $I->amOnPage($links[0]);
+        $I->seeResponseCodeIs(200);
+        $I->assertSame(1, (int)$db->select('COUNT(*)')->from(CommentSchema::TABLE_NAME)
+            ->where('content_id = :id')->setParameter('id', $page)->execute()->result());
+    }
+
     public function unpublishedAndFuturePostsCannotReceiveDirectComments(\IntegrationTester $I): void
     {
         $postId = $this->insertContent($I, 'future-discussion', time() + 86400);

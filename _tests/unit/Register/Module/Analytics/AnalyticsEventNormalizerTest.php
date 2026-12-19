@@ -11,6 +11,7 @@ namespace unit\Register\Module\Analytics;
 
 use Codeception\Test\Unit;
 use Register\Core\Config\DynamicConfigProvider;
+use Register\Module\Analytics\AnalyticsEvent;
 use Register\Module\Analytics\AnalyticsEventNormalizer;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -43,7 +44,7 @@ final class AnalyticsEventNormalizerTest extends Unit
             $event = $normalizer->normalize([
                 'id'          => str_repeat('1', 32),
                 'type'        => 'pageview',
-                'occurred_at' => $receivedAt * 1000,
+                'occurred_at' => $receivedAt * 1000 + 540,
                 'session_id'  => str_repeat('2', 32),
                 'pageview_id' => str_repeat('3', 32),
                 'path'        => '/article',
@@ -52,6 +53,10 @@ final class AnalyticsEventNormalizerTest extends Unit
                 'utm'         => [],
             ], $request, str_repeat('4', 32), $receivedAt);
 
+            self::assertSame(540, AnalyticsEvent::fromArray($event->toArray())->millisecond);
+            $legacy = $event->toArray();
+            unset($legacy['millisecond']);
+            self::assertSame(0, AnalyticsEvent::fromArray($legacy)->millisecond);
             self::assertSame($expectedKind, $event->sourceKind, $referrer);
         }
     }

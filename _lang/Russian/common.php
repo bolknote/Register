@@ -18,6 +18,7 @@ return [
     'Delete selected comments' => 'Удалить выбранные комментарии?',
     'Deleted comment context' => 'Комментарий № %number% — %author%',
     'locale'                 => 'ru',
+    'Comment discussion closed' => 'Обсуждение закрыто. Ваш комментарий не отправлен.',
     'Comments closed by age' => 'Срок обсуждения закончился. Новые комментарии закрыты, прежние остаются доступны.',
 
     // Error messages

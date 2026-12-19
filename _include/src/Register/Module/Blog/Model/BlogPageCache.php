@@ -38,7 +38,7 @@ final class BlogPageCache implements StatefulServiceInterface
 
     private const string POST_PAGE_CONTEXT_GENERATION_KEY = 'register_blog_post_page_context_generation_v1';
 
-    private const string RECENT_COMMENTS_KEY = 'register_blog_recent_comments_v2';
+    private const string RECENT_COMMENTS_KEY = 'register_blog_recent_comments_v3';
 
     private const string RECENT_DISCUSSIONS_KEY = 'register_blog_recent_discussions_v2';
 
@@ -375,7 +375,9 @@ final class BlogPageCache implements StatefulServiceInterface
     public function invalidateCommentChange(ContentId $contentId, bool $deferUntilCommit = false): void
     {
         $this->invalidateContent($contentId, $deferUntilCommit);
-        if ($contentId->type !== ContentType::POST) {
+        if ($contentId->type === ContentType::PAGE) {
+            // Permanent page templates embed recent page comments and discussions in their HTML.
+            $this->invalidateContentTypeResponses(ContentType::PAGE, $deferUntilCommit);
             return;
         }
 
@@ -392,13 +394,20 @@ final class BlogPageCache implements StatefulServiceInterface
      * Complete responses for unrelated posts stay warm: site-wide projections are
      * hydrated after the response cache and have their own event-driven entries.
      */
-    public function invalidateContentChange(ContentId $contentId, bool $deferUntilCommit = false): void
-    {
+    public function invalidateContentChange(
+        ContentId $contentId,
+        bool $deferUntilCommit = false,
+        bool $isRootPage = false,
+    ): void {
         $this->invalidateContent($contentId, $deferUntilCommit);
         if ($contentId->type !== ContentType::POST) {
-            // Page hierarchy menus are cross-page projections. Rotate only page
-            // responses; thousands of unrelated post responses remain warm.
             $this->invalidateContentTypeResponses(ContentType::PAGE, $deferUntilCommit);
+            if ($isRootPage) {
+                // Only the root title is also embedded in the blog breadcrumbs.
+                $this->invalidateFirstPage($deferUntilCommit);
+                $this->invalidatePostListings($deferUntilCommit);
+                $this->invalidateContentTypeResponses(ContentType::POST, $deferUntilCommit);
+            }
 
             return;
         }

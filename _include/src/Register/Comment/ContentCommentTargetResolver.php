@@ -53,13 +53,13 @@ final readonly class ContentCommentTargetResolver
             ? new TargetDto(
                 (int)$content['id'],
                 (string)$content['title'],
-                $contentId->type !== ContentType::POST || (
-                    (int)$content['published'] === 1
-                    && (int)$content['comments_enabled'] === 1
-                    && $content['published_at'] !== null
-                    && (int)$content['published_at'] <= time()
-                    && !$this->agePolicy->isClosed((int)$content['published_at'])
-                ),
+                (int)$content['published'] === 1 && (int)$content['comments_enabled'] === 1
+                    && match ($contentId->type) {
+                        ContentType::PAGE => $this->articleProvider->pathFromId($contentId->value, true) !== null,
+                        ContentType::POST => $content['published_at'] !== null
+                            && (int)$content['published_at'] <= time()
+                            && !$this->agePolicy->isClosed((int)$content['published_at']),
+                    },
             )
             : null;
     }

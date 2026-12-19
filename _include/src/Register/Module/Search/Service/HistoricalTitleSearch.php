@@ -10,6 +10,7 @@ declare(strict_types = 1);
 namespace Register\Module\Search\Service;
 
 use Register\Module\Search\Morphology\HistoricalRussianNormalizer;
+use Register\Rose\Entity\ExternalIdCollection;
 use Register\Rose\Entity\TocEntryWithMetadata;
 use Register\Rose\Storage\Database\PdoStorage;
 
@@ -22,10 +23,14 @@ final readonly class HistoricalTitleSearch
     public function __construct(
         private PdoStorage                  $storage,
         private HistoricalRussianNormalizer $normalizer,
+        private ?VisibleSearchDocuments     $visibility = null,
     ) {
     }
 
-    /** @return list<TocEntryWithMetadata> */
+    /**
+     * @phpstan-impure Publication state can change while the index still contains the same entries.
+     * @return list<TocEntryWithMetadata>
+     */
     public function find(string $query): array
     {
         $needle = $this->comparisonKey($query);
@@ -40,7 +45,24 @@ final readonly class HistoricalTitleSearch
             }
         }
 
-        return $result;
+        if ($this->visibility === null || $result === []) {
+            return $result;
+        }
+
+        $ids = [];
+        $entries = [];
+        foreach ($result as $entry) {
+            $id = $entry->getExternalId();
+            $ids[] = $id;
+            $entries[$id->toString()] = $entry;
+        }
+
+        $visible = [];
+        foreach ($this->visibility->filter(new ExternalIdCollection($ids))->toArray() as $id) {
+            $visible[] = $entries[$id->toString()];
+        }
+
+        return $visible;
     }
 
     /** Returns an HTML-safe title with the literal match, or its complete historical word, highlighted. */

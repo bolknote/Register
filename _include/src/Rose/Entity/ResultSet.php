@@ -360,10 +360,16 @@ class ResultSet
     }
 
     /**
-     * Finishes the process of building the ResultSet.
+     * Apply document constraints before sorting, counting and slicing the result.
+     * @param null|\Closure(ExternalIdCollection): ExternalIdCollection $documentFilter
      */
-    public function freeze(): self
+    public function freeze(?\Closure $documentFilter = null): self
     {
+        if ($documentFilter !== null && $this->data !== []) {
+            $candidates = ExternalIdCollection::fromStringArray(array_keys($this->data));
+            $this->retainExternalIds($documentFilter($candidates));
+        }
+
         $this->isFrozen = true;
 
         return $this;

@@ -111,7 +111,7 @@ final readonly class ContentViewSpool
                     throw new ContentViewSpoolException('Unable to lock a content-view spool shard.');
                 }
 
-                if ($this->activeIsDue($shard, $now) && $this->rotateUnderLock($shard, $now)) {
+                if ($this->activeIsDue($shard, $now) && $this->rotateUnderLock($shard, $now, deferIfFull: true)) {
                     ++$sealed;
                 }
             } finally {
@@ -359,7 +359,7 @@ final readonly class ContentViewSpool
         return is_file($path);
     }
 
-    private function rotateUnderLock(int $shard, int $now): bool
+    private function rotateUnderLock(int $shard, int $now, bool $deferIfFull = false): bool
     {
         $active = $this->activePath($shard);
         if (!is_file($active) || filesize($active) === 0) {
@@ -369,6 +369,11 @@ final readonly class ContentViewSpool
 
         $segments = glob($this->directory . 'sealed-*.ndjson', GLOB_NOSORT);
         if ($segments !== false && \count($segments) >= $this->maxSealedSegments) {
+            // Maintenance can drain sealed files first. Writers must never overfill the active file.
+            if ($deferIfFull) {
+                return false;
+            }
+
             throw new ContentViewSpoolException('The content-view spool has reached its disk quota.');
         }
 

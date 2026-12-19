@@ -70,7 +70,7 @@ class CommentCest
         $I->seeElement('#comment-form');
         $I->seeElement('#add-comment[data-replying][aria-labelledby="comment-reply-title"]');
         $I->seeElement('#comment-form-title[hidden]');
-        $I->seeElement('.comment-reply-target[href$="/thread-test#1"]');
+        $I->seeElement('.comment-reply-target[href$="/thread-test#comment-' . $parentId . '"]');
         $I->see('Cancel reply', '.comment-reply-cancel');
         $I->seeElement('#comment-text[placeholder="Write a reply…"][aria-labelledby="comment-reply-title"]');
         $I->seeElement('.comment-submit[value="Reply"]');

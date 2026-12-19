@@ -15,6 +15,8 @@ use Register\Content\ContentId;
 use Register\Content\ContentIdAllocator;
 use Register\Content\ContentSchema;
 use Register\Content\ContentViewIncrement;
+use Register\Content\ContentViewMaintenanceTask;
+use Register\Core\Queue\QueueExecutionBudget;
 use Register\Content\ContentViewRepository;
 use Register\Content\ContentViewSpool;
 use Register\Content\ContentViewSpoolProcessor;
@@ -62,6 +64,22 @@ final class ContentViewSpoolTest extends Unit
             ->result());
         self::assertFalse($spool->hasDueWork($now));
         self::assertFalse($pdo->inTransaction());
+    }
+
+    public function testMaintenanceRecoversFromFullSpoolWithoutLosingViews(): void
+    {
+        [, , $repository, $spool, $processor] = $this->services(1);
+        $now = 1_788_100_000;
+        $view = new ContentViewIncrement(ContentId::post(7), '2026-08-30');
+        $spool->append($view, $now);
+        self::assertSame(1, $spool->sealDue($now));
+        $spool->append($view, $now + 1);
+
+        $task = new ContentViewMaintenanceTask($spool, $processor);
+        self::assertTrue($task->runIfDue($now + 2, new QueueExecutionBudget(5.0)));
+        self::assertTrue($task->runIfDue($now + 3, new QueueExecutionBudget(5.0)));
+        self::assertFalse($spool->hasDueWork($now + 4));
+        self::assertSame(2, $repository->total(ContentId::post(7)));
     }
 
     public function testExistingReceiptPreventsReplayAfterACommittedBatch(): void
@@ -149,7 +167,7 @@ final class ContentViewSpoolTest extends Unit
     /**
      * @return array{PDO, DbLayerSqlite, ContentViewRepository, ContentViewSpool, ContentViewSpoolProcessor}
      */
-    private function services(): array
+    private function services(int $maxSealedSegments = 128): array
     {
         $pdo = new PDO('sqlite::memory:');
         $dbLayer = new DbLayerSqlite($pdo);
@@ -167,7 +185,7 @@ final class ContentViewSpoolTest extends Unit
         )');
         ContentViewSpoolReceiptSchema::create($dbLayer);
         $repository = new ContentViewRepository($dbLayer, new ArrayAdapter(), $pdo);
-        $spool = new ContentViewSpool($this->directory, minimumSegmentAge: 0);
+        $spool = new ContentViewSpool($this->directory, minimumSegmentAge: 0, maxSealedSegments: $maxSealedSegments);
 
         return [
             $pdo,

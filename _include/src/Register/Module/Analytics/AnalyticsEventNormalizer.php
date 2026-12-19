@@ -120,10 +120,11 @@ final readonly class AnalyticsEventNormalizer
             }
         }
 
+        [$occurredAt, $millisecond] = $this->occurredAt($input['occurred_at'] ?? null, $receivedAt);
         return new AnalyticsEvent(
             $id,
             $type,
-            $this->occurredAt($input['occurred_at'] ?? null, $receivedAt),
+            $occurredAt,
             $receivedAt,
             hash_hmac('sha256', "event-visitor\0" . $visitorId, $secret),
             hash_hmac('sha256', "event-session\0" . $visitorId . "\0" . $sessionId, $secret),
@@ -141,6 +142,7 @@ final readonly class AnalyticsEventNormalizer
             $engagementSeconds,
             $scrollDepth,
             $this->propertiesJson($input['properties'] ?? []),
+            $millisecond,
         );
     }
 
@@ -175,24 +177,27 @@ final readonly class AnalyticsEventNormalizer
         return $path;
     }
 
-    private function occurredAt(mixed $value, int $receivedAt): int
+    /** @return array{int, int} Unix seconds and millisecond fraction. */
+    private function occurredAt(mixed $value, int $receivedAt): array
     {
         if (!\is_int($value) && (!\is_string($value) || preg_match('/^[0-9]{1,16}$/D', $value) !== 1)) {
-            return $receivedAt;
+            return [$receivedAt, 0];
         }
 
+        $millisecond = 0;
         $timestamp = (int)$value;
         if ($timestamp > 4_000_000_000) {
+            $millisecond = $timestamp % 1000;
             $timestamp = intdiv($timestamp, 1000);
         }
 
         if ($timestamp < $receivedAt - self::MAX_CLOCK_AGE_SECONDS
             || $timestamp > $receivedAt + self::MAX_CLOCK_LEAD_SECONDS
         ) {
-            return $receivedAt;
+            return [$receivedAt, 0];
         }
 
-        return $timestamp;
+        return [$timestamp, $millisecond];
     }
 
     private function referrerHost(mixed $value): string

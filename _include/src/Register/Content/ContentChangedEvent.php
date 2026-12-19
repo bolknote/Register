@@ -16,7 +16,7 @@ namespace Register\Content;
  */
 final readonly class ContentChangedEvent
 {
-    public function __construct(public ContentId $contentId)
+    public function __construct(public ContentId $contentId, public bool $isRootPage = false)
     {
     }
 }

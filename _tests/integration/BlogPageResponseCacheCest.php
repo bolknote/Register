@@ -15,6 +15,7 @@ use Register\Content\ContentId;
 use Register\Content\ContentChangeDispatcher;
 use Register\Content\ContentSchema;
 use Register\Content\ContentType;
+use Register\Module\Blog\Model\BlogPlaceholderProvider;
 use Register\Core\Pdo\DbLayer;
 use Register\Core\Pdo\PDO;
 use Register\Core\Config\DynamicConfigProvider;
@@ -447,6 +448,95 @@ final class BlogPageResponseCacheCest
 
         $I->sendRequestWithMethod('HEAD', '/reply-url-test?reply_to=42');
         $I->seeResponseCodeIs(404);
+    }
+
+    public function rootPageRenameRefreshesWarmBlogBreadcrumbs(\IntegrationTester $I): void
+    {
+        /** @var DbLayer $db */
+        $db = $I->grabService(DbLayer::class);
+        $this->insertPost($db, 'Post with breadcrumbs', 'with-breadcrumbs');
+        $headers = ['User-Agent' => 'Mozilla/5.0 (compatible; YandexBot/3.0)'];
+        $urls = ['/', '/with-breadcrumbs'];
+        foreach ($urls as $url) {
+            $I->sendRequestWithHeaders($url, $headers);
+            $I->sendRequestWithHeaders($url, $headers);
+            $I->seeHttpHeader('X-Register-Page-Cache', 'hit');
+            $I->see('Main page');
+        }
+
+        $I->login('admin', 'admin');
+        $editUrl = 'https://localhost/_admin/index.php?entity=Article&action=edit&id=1';
+        $I->amOnPage($editUrl);
+        $I->sendAjaxPostRequest($editUrl, [
+            ...$I->grabFormValues('form[name="article-form"]'),
+            'title' => 'Updated root title', 'body' => '<p>Updated</p>', 'meta_description' => 'Updated',
+            '_publication_state' => 'published', 'published' => '1', 'scheduled_at' => '',
+        ]);
+        $I->seeResponseCodeIs(200);
+        $I->logout();
+        foreach ($urls as $url) {
+            $I->sendRequestWithHeaders($url, $headers);
+            $I->see('Updated root title');
+        }
+    }
+
+    public function hidingAPageCommentRefreshesOtherPageSidebars(\IntegrationTester $I): void
+    {
+        /** @var DbLayer $db */
+        $db = $I->grabService(DbLayer::class);
+        /** @var CommentRepository $comments */
+        $comments = $I->grabService(CommentRepository::class);
+        $this->insertSidebarPage($db);
+        $pageId = ContentIdAllocator::allocate($db);
+        $db->insert(ContentSchema::TABLE_NAME)->values([
+            'id' => ':id', 'content_type' => "'page'", 'parent_id' => '1', 'slug_scope' => "'root'",
+            'title' => "'Discussion page'", 'slug' => "'discussion-page'", 'body' => "'<p>Discussion</p>'",
+            'excerpt' => "''", 'published' => '1', 'comments_enabled' => '1', 'template' => "'site.php'",
+            'created_at' => '1700000000', 'published_at' => '1700000000', 'updated_at' => '1700000000',
+        ])->execute(['id' => $pageId]);
+        $id = $comments->save(ContentId::page($pageId), 'Page reader', '', false, 'Page comment', '', null);
+        $comments->publish($id, ContentType::PAGE);
+        $headers = ['User-Agent' => 'Mozilla/5.0 (compatible; YandexBot/3.0)'];
+        $I->sendRequestWithHeaders('/sidebar-cache-page', $headers);
+        $I->sendRequestWithHeaders('/sidebar-cache-page', $headers);
+        $I->seeHttpHeader('X-Register-Page-Cache', 'hit');
+        $I->see('Page reader');
+        $I->see('/discussion-page#comment-' . $id);
+
+        $I->assertTrue($comments->hide($id, ContentType::PAGE));
+        $I->sendRequestWithHeaders('/sidebar-cache-page', $headers);
+        $I->dontSee('Page reader');
+        $I->dontSee('/discussion-page#comment-' . $id);
+    }
+
+    public function commentLinksKeepTheirTargetsAfterTiesAndModeration(\IntegrationTester $I): void
+    {
+        /** @var DbLayer $db */
+        $db = $I->grabService(DbLayer::class);
+        /** @var CommentRepository $comments */
+        $comments = $I->grabService(CommentRepository::class);
+        /** @var BlogPlaceholderProvider $sidebar */
+        $sidebar = $I->grabService(BlogPlaceholderProvider::class);
+        $post = ContentId::post($this->insertPost($db, 'Replies', 'replies'));
+        $now = time() - 10;
+        $first = $comments->save($post, 'First', '', false, 'Root comment', '', null, time: $now);
+        $comments->publish($first, ContentType::POST);
+        $second = $comments->save($post, 'Second', '', false, 'Reply', '', $first, time: $now);
+        $third = $comments->save($post, 'Third', '', false, 'Next comment', '', null, time: $now + 1);
+        foreach ([$second, $third] as $id) {
+            $comments->publish($id, ContentType::POST);
+        }
+
+        $links = array_column($sidebar->getRecentComments(), 'link', 'author');
+        $I->assertSame('/all/replies#comment-' . $first, $links['First']);
+        $I->assertSame('/all/replies#comment-' . $second, $links['Second']);
+        $I->assertTrue($comments->hide($first, ContentType::POST));
+
+        $links = array_column($sidebar->getRecentComments(), 'link', 'author');
+        $I->assertSame('/all/replies#comment-' . $third, $links['Third']);
+        $I->amOnPage('/replies');
+        $I->seeElement('article[id="3"] > #comment-' . $third);
+        $I->seeElement('article[id="3"] .comment-permalink[href="#comment-' . $third . '"]');
     }
 
     public function updatesCommentSidebarsWithoutCoolingAnUnrelatedCachedPage(\IntegrationTester $I): void

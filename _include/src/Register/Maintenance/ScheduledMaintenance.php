@@ -16,6 +16,7 @@ use Register\Core\Comment\Antispam\SpamMaintenance;
 use Register\Core\Comment\Antispam\SpamMaintenanceQueueHandler;
 use Register\Core\Queue\QueueExecutionBudget;
 use Register\Core\Queue\QueuePublisher;
+use Register\Core\Queue\QueueTimeBudgetExceeded;
 use Register\Core\Queue\OpportunisticMaintenanceTaskInterface;
 use Register\Core\Queue\ScheduledMaintenanceTaskInterface;
 use Register\Core\Queue\ScheduledWorkCoordinatorInterface;
@@ -76,7 +77,14 @@ final readonly class ScheduledMaintenance implements ScheduledWorkCoordinatorInt
         foreach ($this->additionalTasks as $additionalTask) {
             if ($additionalTask instanceof OpportunisticMaintenanceTaskInterface) {
                 $budget->checkpoint(0.01);
-                if ($additionalTask->hasDueWork($now, $budget)) {
+                try {
+                    if ($additionalTask->hasDueWork($now, $budget)) {
+                        return true;
+                    }
+                } catch (QueueTimeBudgetExceeded $exception) {
+                    throw $exception;
+                } catch (\Throwable) {
+                    // Retry under the runner lease, where failures are reported after unrelated work.
                     return true;
                 }
             }
@@ -91,6 +99,7 @@ final readonly class ScheduledMaintenance implements ScheduledWorkCoordinatorInt
     {
         $now ??= time();
         $budget ??= new QueueExecutionBudget(30.0);
+        $failure = null;
         $completedOpportunisticWork = false;
         foreach ($this->additionalTasks as $additionalTask) {
             if (!$additionalTask instanceof OpportunisticMaintenanceTaskInterface) {
@@ -98,9 +107,14 @@ final readonly class ScheduledMaintenance implements ScheduledWorkCoordinatorInt
             }
 
             $budget->checkpoint(0.02);
-            if ($additionalTask->hasDueWork($now, $budget)) {
-                $completedOpportunisticWork = $additionalTask->runIfDue($now, $budget)
-                    || $completedOpportunisticWork;
+            try {
+                if ($additionalTask->hasDueWork($now, $budget)) {
+                    $completedOpportunisticWork = $additionalTask->runIfDue($now, $budget)
+                        || $completedOpportunisticWork;
+                }
+            } catch (\Throwable $exception) {
+                $this->checkCanContinue($exception);
+                $failure ??= $exception;
             }
         }
 
@@ -120,6 +134,10 @@ final readonly class ScheduledMaintenance implements ScheduledWorkCoordinatorInt
 
         $lastMaintenance = $this->parseLastMaintenance($lastValue);
         if ($lastMaintenance > $now - self::INTERVAL_SECONDS) {
+            if ($failure !== null) {
+                throw $failure;
+            }
+
             return $completedOpportunisticWork;
         }
 
@@ -144,7 +162,16 @@ final readonly class ScheduledMaintenance implements ScheduledWorkCoordinatorInt
 
         foreach ($this->additionalTasks as $additionalTask) {
             $budget->checkpoint(0.05);
-            $additionalTask->schedule($now, $budget);
+            try {
+                $additionalTask->schedule($now, $budget);
+            } catch (\Throwable $exception) {
+                $this->checkCanContinue($exception);
+                $failure ??= $exception;
+            }
+        }
+
+        if ($failure !== null) {
+            throw $failure;
         }
 
         $budget->checkpoint(0.02);
@@ -162,6 +189,13 @@ final readonly class ScheduledMaintenance implements ScheduledWorkCoordinatorInt
         ]);
 
         return true;
+    }
+
+    private function checkCanContinue(\Throwable $exception): void
+    {
+        if ($exception instanceof QueueTimeBudgetExceeded || $this->pdo->inTransaction()) {
+            throw $exception;
+        }
     }
 
     private function lastMaintenance(int $now): int

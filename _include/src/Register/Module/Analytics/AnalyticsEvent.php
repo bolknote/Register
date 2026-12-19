@@ -54,6 +54,7 @@ final readonly class AnalyticsEvent
         public int    $engagementSeconds,
         public int    $scrollDepth,
         public string $propertiesJson,
+        public int    $millisecond = 0,
     ) {
         $this->assertValid($this);
     }
@@ -65,6 +66,7 @@ final readonly class AnalyticsEvent
             'id'                 => $this->id,
             'type'               => $this->type,
             'occurred_at'        => $this->occurredAt,
+            'millisecond'        => $this->millisecond,
             'received_at'        => $this->receivedAt,
             'visitor_key'        => $this->visitorKey,
             'session_key'        => $this->sessionKey,
@@ -112,7 +114,9 @@ final readonly class AnalyticsEvent
             }
         }
 
-        $integers = ['occurred_at', 'received_at', 'engagement_seconds', 'scroll_depth'];
+        // Older segments only store whole seconds.
+        $data['millisecond'] ??= 0;
+        $integers = ['millisecond', 'occurred_at', 'received_at', 'engagement_seconds', 'scroll_depth'];
         foreach ($integers as $field) {
             if (!isset($data[$field]) || !\is_int($data[$field])) {
                 throw new \UnexpectedValueException('An analytics spool record has an invalid ' . $field . ' field.');
@@ -140,6 +144,7 @@ final readonly class AnalyticsEvent
             $data['engagement_seconds'],
             $data['scroll_depth'],
             $data['properties_json'],
+            $data['millisecond'],
         );
     }
 
@@ -162,6 +167,10 @@ final readonly class AnalyticsEvent
 
         if ($event->occurredAt <= 0 || $event->receivedAt <= 0) {
             throw new \InvalidArgumentException('Analytics timestamps must be positive.');
+        }
+
+        if ($event->millisecond < 0 || $event->millisecond > 999) {
+            throw new \InvalidArgumentException('Invalid analytics timestamp fraction.');
         }
 
         if (!str_starts_with($event->path, '/') || \strlen($event->path) > 1024) {

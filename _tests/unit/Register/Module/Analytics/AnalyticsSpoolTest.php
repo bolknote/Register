@@ -55,6 +55,21 @@ final class AnalyticsSpoolTest extends Unit
         self::assertFalse($spool->hasDueWork($now));
     }
 
+    public function testFullSpoolLeavesTheActiveShardIntactUntilSpaceIsAvailable(): void
+    {
+        $spool = new AnalyticsSpool($this->directory, minimumSegmentAge: 0, shards: 1, maxSealedSegments: 1);
+        $now = 1_788_100_000;
+        $spool->append([$this->event(str_repeat('1', 32), $now)], $now);
+        self::assertSame(1, $spool->sealDue($now));
+        $second = $this->event(str_repeat('2', 32), $now + 1);
+        $spool->append([$second], $now + 1);
+
+        self::assertSame(0, $spool->sealDue($now + 1));
+        $spool->removeSegment($spool->sealedSegments()[0]);
+        self::assertSame(1, $spool->sealDue($now + 2));
+        self::assertEquals([$second], $spool->readSegment($spool->sealedSegments()[0])['events']);
+    }
+
     public function testKeepsOneSessionInOneShard(): void
     {
         $spool = new AnalyticsSpool($this->directory, minimumSegmentAge: 0, shards: 4);

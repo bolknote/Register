@@ -21,6 +21,7 @@ use Register\Core\Comment\Antispam\SpamMaintenance;
 use Register\Core\Comment\Antispam\SpamMaintenanceQueueHandler;
 use Register\Core\Pdo\DbLayer;
 use Register\Core\Queue\BackgroundWorkRunner;
+use Register\Core\Queue\OpportunisticMaintenanceTaskInterface;
 use Register\Core\Queue\QueueConsumer;
 use Register\Core\Queue\QueueDeferredUntil;
 use Register\Core\Queue\QueueExecutionBudget;
@@ -164,6 +165,52 @@ final class QueueCest
         $publicationScheduler = $I->grabService(ContentPublicationScheduler::class);
         $enabledMaintenance   = new ScheduledMaintenance($pdo, '', $publisher, $publicationScheduler, true);
         $I->assertTrue($enabledMaintenance->runIfDue($now));
+        $I->assertIsArray($this->findJob($pdo, BackupQueueHandler::JOB_ID, BackupQueueHandler::CODE));
+    }
+
+    public function failedOpportunisticTaskDoesNotBlockBackupScheduling(IntegrationTester $I): void
+    {
+        // A shutdown worker runs outside the integration suite's request transaction.
+        $pdo = new \PDO('sqlite::memory:');
+        $pdo->exec('CREATE TABLE config (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
+        $pdo->exec("INSERT INTO config VALUES ('REGISTER_LAST_MAINTENANCE', '0')");
+        $pdo->exec('CREATE TABLE queue (
+            id TEXT, code TEXT, payload TEXT, generation INTEGER, created_at INTEGER, updated_at INTEGER,
+            available_at INTEGER, priority INTEGER, attempts INTEGER, last_error TEXT, failed_at INTEGER,
+            PRIMARY KEY (id, code)
+        )');
+        $task = new class implements OpportunisticMaintenanceTaskInterface {
+            public bool $scheduled = false;
+
+            #[\Override]
+            public function hasDueWork(int $now, QueueExecutionBudget $budget): bool
+            {
+                return true;
+            }
+
+            #[\Override]
+            public function runIfDue(int $now, QueueExecutionBudget $budget): bool
+            {
+                throw new \RuntimeException('Unavailable spool');
+            }
+
+            #[\Override]
+            public function schedule(int $now, QueueExecutionBudget $budget): void
+            {
+                $this->scheduled = true;
+            }
+        };
+        $maintenance = new ScheduledMaintenance(
+            $pdo,
+            '',
+            new QueuePublisher($pdo, ''),
+            $I->grabService(ContentPublicationScheduler::class),
+            true,
+            $task,
+        );
+
+        $I->expectThrowable(new \RuntimeException('Unavailable spool'), static fn(): bool => $maintenance->runIfDue());
+        $I->assertTrue($task->scheduled);
         $I->assertIsArray($this->findJob($pdo, BackupQueueHandler::JOB_ID, BackupQueueHandler::CODE));
     }
 

@@ -35,9 +35,19 @@ final class ContentChangeDispatcher implements StatefulServiceInterface
     public function dispatch(ContentId ...$contentIds): array
     {
         $cursors = [];
+        $rootId = null;
         foreach ($this->unique($contentIds) as $contentId) {
+            if ($contentId->type === ContentType::PAGE) {
+                // A branch change can dispatch hundreds of pages. Resolve the root only once.
+                $rootId ??= (int)$this->dbLayer->select('id')->from(ContentSchema::TABLE_NAME)
+                    ->where("content_type = 'page'")->andWhere('parent_id IS NULL')->execute()->result();
+            }
+
             $cursors[(string)$contentId] = $this->liveUpdateRepository->publishContent($contentId);
-            $this->eventDispatcher->dispatch(new ContentChangedEvent($contentId));
+            $this->eventDispatcher->dispatch(new ContentChangedEvent(
+                $contentId,
+                $contentId->type === ContentType::PAGE && $contentId->value === $rootId,
+            ));
         }
 
         return $cursors;

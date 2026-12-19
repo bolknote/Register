@@ -58,7 +58,7 @@ if ($authenticatedUser instanceof \Register\Core\Model\AuthenticatedPublicUser) 
     <h2 class="comment form" id="comment-form-title"<?php if ($isReply): ?> hidden<?php endif; ?>><?php echo $trans('Post a comment'); ?></h2>
     <div class="comment-reply-context"<?php if (!$isReply): ?> hidden<?php endif; ?>>
         <span id="comment-reply-title"><?php echo $trans('Replying to'); ?>
-            <a class="comment-reply-target" href="<?php echo register_htmlencode($reply_target_url ?? ($reply_number > 0 ? '#' . $reply_number : '#comments-title')); ?>"><?php echo $reply_name !== '' ? StringHelper::nameHtml($reply_name) : '№&nbsp;' . $reply_number; ?></a>
+            <a class="comment-reply-target" href="<?php echo register_htmlencode($reply_target_url ?? ($isReply ? '#comment-' . $parent_id : '#comments-title')); ?>"><?php echo $reply_name !== '' ? StringHelper::nameHtml($reply_name) : '№&nbsp;' . $reply_number; ?></a>
         </span>
         <a class="comment-reply-cancel" href="<?php echo register_htmlencode($action); ?>" data-register-native-navigation data-keep-text="<?php echo register_htmlencode($trans('Keep reply text')); ?>"><?php echo $trans('Cancel reply'); ?></a>
     </div>

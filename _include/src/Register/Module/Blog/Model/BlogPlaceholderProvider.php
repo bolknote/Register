@@ -164,18 +164,8 @@ readonly class BlogPlaceholderProvider
         }
 
         $items = $this->pageCache->recentComments(function (): BlogSidebarFeed {
-            $commentNumberSql = $this->dbLayer
-                ->select('count(*) + 1')
-                ->from(CommentSchema::TABLE_NAME . ' AS c1')
-                ->where('c1.shown = 1')
-                ->andWhere('c1.content_type = c.content_type')
-                ->andWhere('c1.content_id = c.content_id')
-                ->andWhere('c1.time < c.time')
-                ->getSql()
-            ;
-
             $result = $this->dbLayer
-                ->select('time, p.slug AS url, title, nick, p.published_at AS create_time, (' . $commentNumberSql . ') AS count')
+                ->select('c.id, p.slug AS url, p.title, c.nick')
                 ->from(CommentSchema::TABLE_NAME . ' AS c')
                 ->innerJoin(ContentSchema::TABLE_NAME . ' AS p', 'c.content_id = p.id')
                 ->where('p.comments_enabled = 1')
@@ -183,7 +173,7 @@ readonly class BlogPlaceholderProvider
                 ->andWhere('p.content_type = :post_content_type')->setParameter('post_content_type', ContentType::POST->value)
                 ->andWhere('c.content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
                 ->andWhere('c.shown = 1')
-                ->orderBy('time DESC')
+                ->orderBy('c.time DESC', 'c.id DESC')
                 ->limit(5)
                 ->execute()
             ;
@@ -192,7 +182,7 @@ readonly class BlogPlaceholderProvider
             while ($row = $result->fetchAssoc()) {
                 $output[] = [
                     'title'  => $row['title'],
-                    'link'   => $this->contentUrlGenerator->post((string)$row['url']) . '#' . $row['count'],
+                    'link'   => $this->contentUrlGenerator->post((string)$row['url']) . '#comment-' . $row['id'],
                     'author' => $row['nick'],
                 ];
             }

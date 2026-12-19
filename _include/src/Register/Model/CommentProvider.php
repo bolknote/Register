@@ -43,19 +43,8 @@ readonly class CommentProvider
             return [];
         }
 
-        // Ordinal number of the comment to be selected. Used in the hash of the comment link.
-        $countRawQuery = $this->dbLayer
-            ->select('COUNT(*) + 1')
-            ->from(CommentSchema::TABLE_NAME . ' AS c1')
-            ->where('c1.shown = 1')
-            ->andWhere('c1.content_type = c.content_type')
-            ->andWhere('c1.content_id = c.content_id')
-            ->andWhere('c1.time < c.time')
-            ->getSql()
-        ;
-
         $result = $this->dbLayer
-            ->select('c.time, a.slug AS url, a.title, c.nick, a.parent_id, (' . $countRawQuery . ') AS count')
+            ->select('c.id, a.slug AS url, a.title, c.nick, a.parent_id')
             ->from(ContentSchema::TABLE_NAME . ' AS a')
             ->innerJoin(CommentSchema::TABLE_NAME . ' AS c', 'c.content_id = a.id')
             ->where("a.content_type = '" . ContentType::PAGE->value . "'")
@@ -63,7 +52,7 @@ readonly class CommentProvider
             ->andWhere('a.comments_enabled = 1')
             ->andWhere('c.content_type = :content_type')->setParameter('content_type', ContentType::PAGE->value)
             ->andWhere('c.shown = 1')
-            ->orderBy('time DESC')
+            ->orderBy('c.time DESC', 'c.id DESC')
             ->limit(5)
             ->execute()
         ;
@@ -71,13 +60,13 @@ readonly class CommentProvider
         $titles = [];
         $parentIds = [];
         $urls = [];
-        $counts = [];
+        $commentIds = [];
         while ($row = $result->fetchAssoc()) {
             $nickNames[] = $row['nick'];
             $titles[]    = $row['title'];
             $parentIds[] = $row['parent_id'];
             $urls[]      = rawurlencode($row['url']);
-            $counts[]    = $row['count'];
+            $commentIds[]    = $row['id'];
         }
 
         $urls = $this->articleProvider->getFullUrlsForArticles($parentIds, $urls);
@@ -86,7 +75,7 @@ readonly class CommentProvider
         foreach ($urls as $k => $url) {
             $output[] = [
                 'title'  => $titles[$k],
-                'link'   => $this->urlBuilder->link($url) . '#' . $counts[$k],
+                'link'   => $this->urlBuilder->link($url) . '#comment-' . $commentIds[$k],
                 'author' => $nickNames[$k],
             ];
         }

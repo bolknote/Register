@@ -78,8 +78,7 @@ final readonly class CommentReplyForm
                 'parent_id' => $parentId,
                 'reply_number' => \is_int($number) ? $number : 0,
                 'reply_name' => $parent->name,
-                'reply_target_url' => $this->urlBuilder->link($request->getPathInfo()) . '#'
-                    . (\is_int($number) && $number > 0 ? $number : 'comments-title'),
+                'reply_target_url' => $this->urlBuilder->rawLink($request->getPathInfo()) . '#comment-' . $parentId,
             ]);
 
         $response = $template->toHttpResponse();

@@ -43,7 +43,7 @@ final readonly class ListenerModule implements ContainerAwareListenerModuleInter
     public function registerListeners(EventDispatcherInterface $eventDispatcher, Container $container): void
     {
         $eventDispatcher->addListener(ContentChangedEvent::class, static function (ContentChangedEvent $event) use ($container): void {
-            $container->get(BlogPageCache::class)->invalidateContentChange($event->contentId);
+            $container->get(BlogPageCache::class)->invalidateContentChange($event->contentId, isRootPage: $event->isRootPage);
         });
 
         $eventDispatcher->addListener(CommentChangedEvent::class, static function (CommentChangedEvent $event) use ($container): void {

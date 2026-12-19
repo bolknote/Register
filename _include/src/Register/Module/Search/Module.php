@@ -57,6 +57,8 @@ use Register\Module\Search\Rose\CustomExtractor;
 use Register\Module\Search\Service\BulkIndexingProviderInterface;
 use Register\Module\Search\Service\ContentIndexer;
 use Register\Module\Search\Service\HistoricalTitleSearch;
+use Register\Module\Search\Service\VisibleSearchDocuments;
+use Register\Url\ContentUrlGenerator;
 use Register\Module\Search\Service\RecommendationFinder;
 use Register\Module\Search\Service\RecommendationProvider;
 use Register\Module\Search\Service\DeferredRecommendations;
@@ -112,9 +114,14 @@ final class Module implements ContainerModuleInterface, ContainerAwareListenerMo
             new PorterStemmerRussian(new PorterStemmerEnglish()),
         ));
         $container->set(StemmerInterface::class, static fn(Container $container): WordNormalizerInterface => $container->get(WordNormalizerInterface::class));
+        $container->set(VisibleSearchDocuments::class, static fn(Container $container): VisibleSearchDocuments => new VisibleSearchDocuments(
+            $container->get(\Register\Core\Pdo\DbLayer::class),
+            $container->get(ContentUrlGenerator::class),
+        ));
         $container->set(Finder::class, fn(Container $container): \Register\Rose\Finder => (new Finder(
             $container->get(PdoStorage::class),
             $container->get(StemmerInterface::class),
+            $container->get(VisibleSearchDocuments::class)->filter(...),
         ))
             ->setHighlightTemplate('<span class="register_search_highlight">%s</span>')
             ->setSnippetLineSeparator(' ⋄&nbsp;'));
@@ -182,6 +189,7 @@ final class Module implements ContainerModuleInterface, ContainerAwareListenerMo
         $container->set(HistoricalTitleSearch::class, static fn(Container $container): HistoricalTitleSearch => new HistoricalTitleSearch(
             $container->get(PdoStorage::class),
             $container->get(HistoricalRussianNormalizer::class),
+            $container->get(VisibleSearchDocuments::class),
         ));
 
         $container->set(QuerySuggester::class, static fn(Container $container): QuerySuggester => new QuerySuggester(

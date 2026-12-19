@@ -95,15 +95,6 @@ final readonly class ContentCommentStrategy implements CommentStrategyInterface
 
     /** @throws DbLayerException */
     #[\Override]
-    public function getHashForPublishedComment(int $targetId): ?string
-    {
-        $count = $this->commentRepository->count($this->contentId($targetId));
-
-        return $count > 0 ? (string)$count : null;
-    }
-
-    /** @throws DbLayerException */
-    #[\Override]
     public function getRecentComment(string $hash, string $ip): ?CommentDto
     {
         foreach ($this->commentRepository->findRecentPending($this->contentType, $ip, time() - 5 * 60) as $comment) {

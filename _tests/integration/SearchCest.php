@@ -201,7 +201,14 @@ class SearchCest
             $I->assertJsonSubResponseEquals(1, ['updated']);
         };
 
+        $I->amOnPage('https://localhost/?search=1&title=New+blog+post');
+        $I->see('/all/new-post1');
         $bulkAction('unpublish');
+        // The public search must be correct even before the asynchronous de-index runs.
+        $I->amOnPage('https://localhost/?search=1&q=some+text');
+        $I->see('No results found for your query.');
+        $I->amOnPage('https://localhost/?search=1&title=New+blog+post');
+        $I->dontSee('/all/new-post1');
         while ($consumer->runQueue());
 
         $I->amOnPage('https://localhost/?search=1&q=some+text');

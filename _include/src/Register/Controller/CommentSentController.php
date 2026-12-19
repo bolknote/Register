@@ -108,12 +108,7 @@ readonly class CommentSentController implements ControllerInterface
         $commentStrategy->publishComment($comment->id);
         $commentStrategy->notifySubscribers($comment->id);
 
-        $hash = $commentStrategy->getHashForPublishedComment($comment->targetId);
-
-        // Redirect to the last comment
-        $redirectLink = $this->urlBuilder->link($targetPath) . ($hash !== null ? '#' . $hash : '');
-
-        return new RedirectResponse($redirectLink);
+        return new RedirectResponse($this->urlBuilder->rawLink($targetPath) . '#comment-' . $comment->id);
     }
 
     private function privateResponse(Response $response): Response

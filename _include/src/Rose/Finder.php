@@ -40,9 +40,11 @@ class Finder
      */
     protected array $highlightMaskRegexArray = [];
 
+    /** @param null|\Closure(ExternalIdCollection): ExternalIdCollection $documentFilter */
     public function __construct(
         protected StorageReadInterface $storage,
         protected StemmerInterface $stemmer,
+        private readonly ?\Closure $documentFilter = null,
     ) {
     }
 
@@ -93,7 +95,7 @@ class Finder
             $resultSet->addProfilePoint('Fulltext search');
         }
 
-        $resultSet->freeze();
+        $resultSet->freeze($this->documentFilter);
 
         $tocLoaded = !$resultSet->hasRankingDates();
         if ($tocLoaded) {

@@ -48,14 +48,17 @@ final readonly class AnalyticsIngestor
 
         $ownsTransaction = !$this->pdo->inTransaction();
 
+        // Keep arrival order for ties, but create the view before projecting its activity.
         usort($events, static fn(AnalyticsEvent $first, AnalyticsEvent $second): int => [
             $first->occurredAt,
+            $first->millisecond,
+            $first->type !== AnalyticsEvent::TYPE_PAGE_VIEW,
             $first->receivedAt,
-            $first->id,
         ] <=> [
             $second->occurredAt,
+            $second->millisecond,
+            $second->type !== AnalyticsEvent::TYPE_PAGE_VIEW,
             $second->receivedAt,
-            $second->id,
         ]);
 
         /** @var array<string, true> $pages */

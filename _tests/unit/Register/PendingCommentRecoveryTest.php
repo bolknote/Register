@@ -11,6 +11,17 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class PendingCommentRecoveryTest extends Unit
 {
+    public function testReceiptRequiresTheSubmittedVersionAndOriginalRecoveryHash(): void
+    {
+        $version = str_repeat('a', 32);
+        $request = Request::create('/', 'POST', ['comment_version' => $version]);
+        $draft = PendingCommentRecovery::create($request);
+        $retry = PendingCommentRecovery::create($request);
+        self::assertSame($version, $draft->versionFor($draft->hash()));
+        self::assertSame('', $retry->versionFor($draft->hash()));
+        self::assertSame('', PendingCommentRecovery::submittedVersion(Request::create('/', 'POST', ['comment_version' => 'bad'])));
+    }
+
     public function testRecoveryAndFormCredentialsAreBrowserAndDraftBound(): void
     {
         $request = Request::create('https://example.test/auth/check-email');

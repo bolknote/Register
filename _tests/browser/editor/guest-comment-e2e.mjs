@@ -125,7 +125,7 @@ async function runReplyJourney(browser, javaScriptEnabled) {
 async function confirmationUrl() {
     const messages = (await readFile(mailLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
     const mime = messages.at(-1).replace(/=\r?\n/g, '').replace(/=([A-Fa-f0-9]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-    const match = mime.match(/https?:\/\/[^\s<>]+\/auth\/email\/callback\?token=[A-Za-z0-9_-]+&draft=[a-f0-9]{32}/u);
+    const match = mime.match(/https?:\/\/[^\s<>]+\/auth\/email\/callback\?token=[A-Za-z0-9_-]+&draft=(?:[a-f0-9]{32}){1,2}/u);
     assert.ok(match, 'The real captured confirmation email contains a link and recovery reference');
     return match[0];
 }
@@ -287,6 +287,48 @@ async function runGuestJourney(browser, javaScriptEnabled) {
     } finally { await context.close(); }
 }
 
+async function confirmWhileWritingAnotherComment(browser) {
+    database('DELETE FROM spam_rate_events');
+    const context = await browser.newContext({reducedMotion: 'reduce'});
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const email = 'new-draft-' + browser.browserType().name() + '@example.test';
+    const newText = 'Unsent reply after requesting a link';
+    try {
+        await page.goto(article);
+        await prepareCommentForm(page, true);
+        const editor = page.locator('#comment-form .comment-editor-surface');
+        await editor.fill('First comment awaiting confirmation');
+        await page.locator('.comment-submit').click();
+        await page.locator('#public-auth-dialog .public-auth-method[data-public-auth-mode-open="email"]').click();
+        const identity = page.locator('[data-comment-email-form]');
+        await identity.locator('[name="comment_name"]').fill('Guest writer');
+        await identity.locator('[name="comment_email"]').fill(email);
+        await Promise.all([page.waitForNavigation(), identity.getByRole('button').click()]);
+        const link = await confirmationUrl();
+        await page.goto(article);
+        await prepareCommentForm(page, true);
+        await editor.fill(newText);
+        await page.reload();
+        await prepareCommentForm(page, true);
+        assert.equal(await editor.textContent(), newText);
+        assert.equal((await page.goto(link)).status(), 200);
+        await page.goto(article);
+        await prepareCommentForm(page, true);
+        await page.reload();
+        await prepareCommentForm(page, true);
+        assert.equal(await editor.textContent(), newText, 'An older confirmation must keep the new comment');
+        const posted = database('SELECT text FROM comments WHERE email=?', [email]);
+        assert.equal(posted.length, 1);
+        assert.ok(posted[0].text.includes('First comment'));
+        const copies = await page.evaluate(key => [localStorage, sessionStorage].map(
+            storage => JSON.parse(storage.getItem('register_comment_draft:' + key))?.text,
+        ), new URL(article).pathname);
+        assert.ok(copies.every(text => text?.includes(newText)), 'Both draft copies survive the earlier confirmation');
+        console.log('Guest comment E2E ' + browser.browserType().name() + ': preserved a newer draft on the same page');
+    } finally { await context.close(); }
+}
+
 async function runPasswordCommentJourney(browser, concurrent = false) {
     database('DELETE FROM spam_rate_events');
     const context = await browser.newContext({reducedMotion: 'reduce'});
@@ -329,7 +371,7 @@ async function runPasswordCommentJourney(browser, concurrent = false) {
             assert.equal(await page.locator('.comment-parent-id').inputValue(), parent);
             assert.equal(database('SELECT id FROM comments WHERE text LIKE ? OR text LIKE ?', ['%' + text + '%', '%' + otherText + '%']).length, 0);
             await Promise.all([
-                page.waitForURL(url => url.pathname === new URL(article).pathname && /^#\d+$/.test(url.hash)),
+                page.waitForURL(url => url.pathname === new URL(article).pathname && /^#comment-\d+$/.test(url.hash)),
                 page.locator('.comment-submit').click(),
             ]);
             await other.reload();
@@ -398,11 +440,13 @@ try {
         assert.ok(!html.includes('name="antispam_token"'));
         console.log('Cached comment E2E: a real early public response contains no private form token');
     }
-    for (const engine of [chromium, firefox, webkit]) {
+    for (const engine of [chromium, firefox, webkit].filter(engine => !process.env.EDITOR_TEST_BROWSER
+        || engine.name() === process.env.EDITOR_TEST_BROWSER)) {
         const browser = await engine.launch();
         try {
             await runReplyJourney(browser, true);
             await runReplyJourney(browser, false);
+            await confirmWhileWritingAnotherComment(browser);
             await runGuestJourney(browser, true);
             await runGuestJourney(browser, false);
             await runPasswordCommentJourney(browser);

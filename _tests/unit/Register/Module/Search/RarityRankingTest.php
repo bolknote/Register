@@ -11,6 +11,11 @@ namespace unit\Register\Module\Search;
 
 use Codeception\Test\Unit;
 use Register\Core\Framework\Container;
+use Register\Core\Model\UrlBuilder;
+use Register\Core\Pdo\DbLayer;
+use Register\Core\Pdo\DbLayerSqlite;
+use Register\Module\Search\Service\HistoricalTitleSearch;
+use Register\Url\ContentUrlGenerator;
 use Register\Module\Search\Module;
 use Register\Module\Search\Morphology\ChurchSlavonicNormalizer;
 use Register\Module\Search\Morphology\HistoricalRussianNormalizer;
@@ -67,7 +72,11 @@ final class RarityRankingTest extends Unit
     public function testApplicationContainerUsesRarityWithoutAnyOptIn(): void
     {
         $container = new Container(['db_prefix' => 'default_rarity_']);
-        $container->set(\PDO::class, new \PDO('sqlite::memory:'));
+        $pdo = new \PDO('sqlite::memory:');
+        $db = new DbLayerSqlite($pdo, 'default_rarity_');
+        $container->set(\PDO::class, $pdo);
+        $container->set(DbLayer::class, $db);
+        $container->set(ContentUrlGenerator::class, new ContentUrlGenerator($db, new UrlBuilder('', 'https://example.test', '')));
         (new Module())->buildContainer($container);
         $storage = $container->get(PdoStorage::class);
         $storage->erase();
@@ -83,6 +92,40 @@ final class RarityRankingTest extends Unit
         self::assertSame('focused', $result->getItems()[0]->getId());
         self::assertSame(102, $result->getTotalCount());
         self::assertSame('rarity', $result->getTrace()[':focused']['rankingProfile']);
+    }
+
+    public function testPublicationFilterRunsBeforePaginationAndCoversPageAncestors(): void
+    {
+        $pdo = new \PDO('sqlite::memory:');
+        $db = new DbLayerSqlite($pdo, 'filtered_');
+        $pdo->exec('CREATE TABLE filtered_content (id INTEGER PRIMARY KEY, parent_id INTEGER, content_type TEXT, published INTEGER, published_at INTEGER)');
+        $pdo->exec("INSERT INTO filtered_content VALUES
+            (1, NULL, 'page', 0, NULL), (2, 1, 'page', 1, NULL),
+            (3, NULL, 'post', 1, 1), (4, NULL, 'post', 0, 1), (5, NULL, 'post', 1, 4102444800)");
+        $container = new Container(['db_prefix' => 'filtered_']);
+        $container->set(\PDO::class, $pdo);
+        $container->set(DbLayer::class, $db);
+        $container->set(ContentUrlGenerator::class, new ContentUrlGenerator($db, new UrlBuilder('', 'https://example.test', '')));
+        (new Module())->buildContainer($container);
+        $storage = $container->get(PdoStorage::class);
+        $storage->erase();
+
+        $indexer = new Indexer($storage, $container->get(StemmerInterface::class));
+        foreach (['page:2', 'post:4', 'post:5', 'post:6'] as $hidden) {
+            $indexer->index(new Indexable($hidden, 'Quartz', 'Quartz'));
+        }
+
+        $indexer->index(new Indexable('post:3', 'Visible', 'Quartz'));
+        $finder = $container->get(Finder::class);
+        $titles = $container->get(HistoricalTitleSearch::class);
+        $result = $finder->find((new Query('quartz'))->setLimit(1));
+        self::assertSame(1, $result->getTotalCount());
+        self::assertSame('post:3', $result->getItems()[0]->getId());
+        self::assertSame([], $titles->find('Quartz'));
+
+        $pdo->exec('UPDATE filtered_content SET published = 1 WHERE id = 1');
+        self::assertSame(2, $finder->find(new Query('quartz'))->getTotalCount());
+        self::assertSame('page:2', $titles->find('Quartz')[0]->getExternalId()->getId());
     }
 
     /** @dataProvider storageProvider */

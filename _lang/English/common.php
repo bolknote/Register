@@ -18,6 +18,7 @@ return [
     'Delete selected comments' => 'Delete selected comments?',
     'Deleted comment context' => 'Comment #%number% — %author%',
     'locale'                 => 'en',
+    'Comment discussion closed' => 'This discussion is closed. Your comment was not posted.',
     'Comments closed by age' => 'The discussion is closed to new comments. Existing comments remain available.',
 
     // Error messages

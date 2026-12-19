@@ -132,12 +132,26 @@
             && draft.parent === confirmed.parent && draft.subscribed === confirmed.subscribed;
     }
 
-    function save(form) {
+    function save(form, submitting = false) {
         // Observe persisted versions before assigning a new one, including after
         // a reload or a backwards clock correction. Failed writes keep old copies.
-        read(path(form));
+        const previous = read(path(form));
         lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
         const data = {...snapshot(form), savedAt: lastSavedAt};
+        if (submitting) {
+            data.version = nonce().replaceAll('-', '');
+            let field = form.querySelector('input[name="comment_version"]');
+            if (!field) {
+                field = document.createElement('input');
+                field.type = 'hidden';
+                field.name = 'comment_version';
+                form.append(field);
+            }
+            field.value = data.version;
+        } else if (sameComment(data, previous) && data.name === previous.name && data.email === previous.email) {
+            // Merely restoring the form after navigation is not an edit.
+            data.version = previous.version;
+        }
         drafts.set(path(form), data);
         let stored = false;
         for (const kind of ['localStorage', 'sessionStorage']) {
@@ -146,23 +160,33 @@
         return stored;
     }
 
-    function clearSent(id) {
-        for (const [key, data] of drafts) if (data.id === id) drafts.delete(key);
+    function consumeReceipt() {
+        const cookies = document.cookie.split('; ');
+        const receipt = cookies.find(cookie => cookie.startsWith('comment_form_sent='));
+        if (!receipt) return;
+        const version = /^comment_form_sent=v1\.([a-f0-9]{32})$/.exec(receipt)?.[1];
+        const rawPath = cookies.find(cookie => cookie.startsWith('comment_path_sent='))?.slice('comment_path_sent='.length);
+        for (const name of ['comment_form_sent', 'comment_path_sent']) {
+            document.cookie = name + '=; Max-Age=0; path=/';
+        }
+        // Old receipts identify only the form. They cannot safely identify a draft.
+        if (!version || !rawPath) return;
+        let key;
+        try { key = decodeURIComponent(rawPath); } catch (_) { return; }
+        const latest = read(key);
+        if (drafts.get(key)?.version === version) drafts.delete(key);
         for (const kind of ['localStorage', 'sessionStorage']) {
             try {
                 const storage = window[kind];
-                for (const key of Object.keys(storage)) {
-                    if (key.startsWith(prefix) && JSON.parse(storage.getItem(key) || 'null')?.id === id) storage.removeItem(key);
-                }
+                const copy = JSON.parse(storage.getItem(prefix + key) || 'null');
+                if (copy?.version === version) storage.removeItem(prefix + key);
             } catch (_) { /* Storage may be unavailable. */ }
         }
-    }
-
-    function clearPath(key) {
-        const data = read(key);
-        if (data?.id) {
-            clearSent(data.id);
-            try { localStorage.removeItem('comment_text_' + data.id); } catch (_) { /* Storage may be unavailable. */ }
+        if (latest?.version === version) {
+            try {
+                const legacyKey = 'comment_text_' + latest.id;
+                if (localStorage.getItem(legacyKey) === latest.text) localStorage.removeItem(legacyKey);
+            } catch (_) { /* Storage may be unavailable. */ }
         }
     }
 
@@ -218,7 +242,7 @@
             const number = value(form, '.comment-reply-number');
             const name = value(form, '.comment-reply-name') || '№ ' + number;
             if (target.textContent !== name) target.textContent = name;
-            const hash = number && number !== '0' ? '#' + encodeURIComponent(number) : '#comments-title';
+            const hash = '#comment-' + encodeURIComponent(value(form, '.comment-parent-id'));
             target.href = link ? hash : form.action + hash;
         }
         const label = replying ? 'comment-reply-title' : 'comment-text-label';
@@ -313,15 +337,11 @@
     }
 
     function enhance() {
+        consumeReceipt();
         enhanceDeferred();
         const form = document.querySelector('form[data-comment-submit-flow]');
         if (!form || form.dataset.commentSubmitReady) return;
         form.dataset.commentSubmitReady = '1';
-        const sent = document.cookie.split('; ').find(cookie => cookie.startsWith('comment_form_sent='))?.slice('comment_form_sent='.length);
-        const sentPath = document.cookie.split('; ').find(cookie => cookie.startsWith('comment_path_sent='))?.slice('comment_path_sent='.length);
-        if (sentPath) {
-            try { clearPath(decodeURIComponent(sentPath)); } catch (_) { /* Ignore an invalid receipt. */ }
-        } else if (sent) clearSent(sent);
         const url = new URL(location.href);
         const marker = url.searchParams.get('comment_send');
         let intent;
@@ -396,12 +416,12 @@
         }
         if (!form.matches('[data-comment-submit-flow]')) return;
         const text = window.RegisterCommentEditor?.html(form) ?? source(form)?.value ?? '';
-        if (authenticated(form) || form.dataset.commentEmailReady === '1') { save(form); return; }
+        if (authenticated(form) || form.dataset.commentEmailReady === '1') { save(form, true); return; }
         if (form.dataset.commentNativeSubmit === '1' || !window.RegisterPublicAuth?.canOpenDialog?.()) {
             // If support disappeared after enhancement, first reveal the fields
             // for the author to fill. Otherwise retain the ordinary native POST.
             if (restoreGuestIdentity(form)) event.preventDefault();
-            save(form);
+            save(form, !event.defaultPrevented);
             return;
         }
         event.preventDefault();
@@ -428,7 +448,7 @@
         const form = event.target.closest?.('form[data-comment-submit-flow]');
         if (form) save(form);
     });
-    window.RegisterCommentSubmission = {enhance, clearSent, clearPath, detachReply};
+    window.RegisterCommentSubmission = {enhance, consumeReceipt, detachReply};
     document.addEventListener('DOMContentLoaded', enhance);
     document.addEventListener('register:fragment-updated', enhance);
     if (document.readyState !== 'loading') enhance();

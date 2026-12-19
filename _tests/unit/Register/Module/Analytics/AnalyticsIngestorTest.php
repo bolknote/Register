@@ -75,6 +75,30 @@ final class AnalyticsIngestorTest extends Unit
         self::assertSame(2, (int)$dbLayer->select('COUNT(*)')->from(AnalyticsSchema::EVENT_TABLE)->execute()->result());
     }
 
+    public function testSameSecondActivityIsAppliedAfterItsViewRegardlessOfEventId(): void
+    {
+        $pdo = new \PDO('sqlite::memory:');
+        $dbLayer = new DbLayerSqlite($pdo);
+        $this->createLegacyStorage($dbLayer);
+        AnalyticsSchema::createEventStorage($dbLayer);
+        $ingestor = new AnalyticsIngestor(
+            $pdo,
+            $dbLayer,
+            new AnalyticsRepository($dbLayer),
+            new AnalyticsReportCache(new NullAdapter()),
+            new AnalyticsBlogProjector($dbLayer),
+        );
+        $time = 1_788_100_000;
+        $view = $this->pageView(str_repeat('e', 32), str_repeat('a', 64), str_repeat('b', 64), '/short', $time);
+        $scroll = $this->derivedEvent($view, str_repeat('1', 32), AnalyticsEvent::TYPE_ENGAGEMENT, $time, scrollDepth: 75);
+
+        self::assertSame(2, $ingestor->ingest([$scroll, $view]));
+        self::assertSame(0, $ingestor->ingest([$scroll, $view]));
+        foreach ([AnalyticsSchema::PAGE_VIEW_TABLE, AnalyticsSchema::SESSION_TABLE] as $table) {
+            self::assertSame(75, (int)$dbLayer->select('max_scroll_depth')->from($table)->execute()->result());
+        }
+    }
+
     public function testEngagementTurnsASinglePageSessionIntoANonBounce(): void
     {
         $pdo     = new \PDO('sqlite::memory:');

@@ -1600,7 +1600,7 @@ final class PublicAuthCest
 
     private function callbackUrl(string $message): string
     {
-        if (preg_match('~https?://[^\s]+/auth/email/callback\?token=[A-Za-z0-9_-]+(?:&draft=[a-f0-9]{32})?~', $message, $matches) !== 1) {
+        if (preg_match('~https?://[^\s]+/auth/email/callback\?token=[A-Za-z0-9_-]+(?:&draft=(?:[a-f0-9]{32}){1,2})?~', $message, $matches) !== 1) {
             throw new \RuntimeException('The test email contains no callback URL.');
         }
 

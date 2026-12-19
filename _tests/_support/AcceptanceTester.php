@@ -142,7 +142,7 @@ class AcceptanceTester extends Actor
             'UTF-8',
         );
         if (preg_match(
-            '~https?://[^\s<>"\']*/auth/email/callback(?:\?|&)token=[A-Za-z0-9_-]{40,100}(?:&draft=[a-f0-9]{32})?~',
+            '~https?://[^\s<>"\']*/auth/email/callback(?:\?|&)token=[A-Za-z0-9_-]{40,100}(?:&draft=(?:[a-f0-9]{32}){1,2})?~',
             $decoded,
             $matches,
         ) !== 1) {

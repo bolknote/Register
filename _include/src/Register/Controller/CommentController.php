@@ -10,6 +10,7 @@ declare(strict_types = 1);
 namespace Register\Controller;
 
 use Psr\Log\LoggerInterface;
+use Register\Auth\PendingCommentRecovery;
 use Register\Content\ContentType;
 use Register\Core\Config\BoolProxy;
 use Register\Core\Comment\Antispam\CommentFormTokenManager;
@@ -443,9 +444,7 @@ readonly class CommentController implements ControllerInterface
             // Sending the comment to subscribers
             $this->commentStrategy->publishComment($commentId);
             $this->commentStrategy->notifySubscribers($commentId);
-            $hash = $this->commentStrategy->getHashForPublishedComment($target->id);
-            // Redirect to the last comment
-            $redirectLink = $this->urlBuilder->link($path) . ($hash !== null ? '#' . $hash : '');
+            $redirectLink = $this->urlBuilder->rawLink($path) . '#comment-' . $commentId;
         } else {
             $redirectLink = $this->urlBuilder->rawLink('/comment_sent', [
                 'go=' . urlencode($path),
@@ -461,8 +460,8 @@ readonly class CommentController implements ControllerInterface
 
         $response = new RedirectResponse($redirectLink);
 
-        // Command for client code to clear draft from localStorage
-        $response->headers->setCookie(Cookie::create('comment_form_sent', $id, httpOnly: false));
+        $version = PendingCommentRecovery::submittedVersion($request);
+        $response->headers->setCookie(Cookie::create('comment_form_sent', $version === '' ? $id : 'v1.' . $version, httpOnly: false));
         $response->headers->setCookie(Cookie::create('comment_path_sent', $this->urlBuilder->rawLink($path), httpOnly: false));
 
         return $response;
