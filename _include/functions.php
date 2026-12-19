@@ -26,16 +26,23 @@ function register_htmlencode(mixed $str): string
  * Executes a warning-prone boundary operation without leaking PHP warnings to the response.
  *
  * The warning text is exposed to callers that need to turn it into a domain exception.
+ * Stream transports can request the first warning before generic follow-up errors hide its cause.
  *
  * @template T
  * @param callable(): T $callback
  * @return T
  */
-function register_call_without_warnings(callable $callback, ?string &$warningMessage = null): mixed
-{
+function register_call_without_warnings(
+    callable $callback,
+    ?string &$warningMessage = null,
+    bool $keepFirstWarning = false,
+): mixed {
     set_error_handler(
-        static function (int $_severity, string $message) use (&$warningMessage): bool {
-            $warningMessage = $message;
+        static function (int $_severity, string $message) use (&$warningMessage, $keepFirstWarning): bool {
+            if (!$keepFirstWarning || $warningMessage === null) {
+                $warningMessage = $message;
+            }
+
             return true;
         },
         E_WARNING | E_NOTICE | E_USER_WARNING | E_USER_NOTICE | E_DEPRECATED | E_USER_DEPRECATED

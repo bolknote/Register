@@ -273,28 +273,29 @@ class HttpClientCest
     {
         $client = new HttpClient(preferredTransport: $example['transport']);
 
-        $now = microtime(true);
-        $e = null;
+        // A listening socket with no TLS response stalls connection setup on loopback.
+        // On some networks a proxy accepts TCP to TEST-NET and stalls the read instead.
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        if ($server === false) {
+            throw new \RuntimeException('Could not start the silent TLS endpoint.');
+        }
+
+        $address = stream_socket_get_name($server, false);
+        $I->assertIsString($address);
+        // The PHP URL wrapper only exposes a single stream timeout.
+        $options = $example['transport'] === HttpClient::TRANSPORT_FILE_GET_CONTENTS
+            ? [HttpClient::READ_TIMEOUT => 1]
+            : [HttpClient::CONNECT_TIMEOUT => 1];
+        $started = hrtime(true);
         try {
-            $client->request(
-                'GET',
-                'http://192.0.2.1',
-                options: [HttpClient::CONNECT_TIMEOUT => 1],
-            );
-        } catch (HttpClientException $httpClientException) {
-            $e = $httpClientException;
-        }
-
-        if (!$e instanceof HttpClientException) {
+            $client->request('GET', 'https://' . $address, options: $options);
             throw new \RuntimeException('The request unexpectedly succeeded.');
+        } catch (HttpClientException $exception) {
+            $I->assertSame(HttpClientException::REASON_TIMEOUT, $exception->reason);
+            $I->assertLessThan(1.5, (hrtime(true) - $started) / 1e9);
+        } finally {
+            fclose($server);
         }
-
-        $I->assertEquals(HttpClientException::REASON_TIMEOUT, $e->reason);
-        if ($example['transport'] !== HttpClient::TRANSPORT_FILE_GET_CONTENTS) {
-            // Cannot control the timeout value in file_get_contents
-            $I->assertLessThan(1.5, microtime(true) - $now);
-        }
-
     }
 
     /**

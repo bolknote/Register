@@ -623,7 +623,8 @@ readonly class HttpClient implements HttpClientInterface
                     $socketContext,
                 );
             },
-            $socketWarning
+            $socketWarning,
+            keepFirstWarning: true,
         );
 
         if ($remote === false) {
@@ -809,7 +810,7 @@ readonly class HttpClient implements HttpClientInterface
 
         $start          = microtime(true);
         $warningMessage = null;
-        [$content, $rawResponseHeaders] = register_call_without_warnings($fetch, $warningMessage);
+        [$content, $rawResponseHeaders] = register_call_without_warnings($fetch, $warningMessage, keepFirstWarning: true);
         if ($content === false) {
             $errorMessage = $warningMessage ?? 'Unable to fetch the URL';
             throw new HttpClientException($errorMessage, match (true) {
