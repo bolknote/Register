@@ -95,8 +95,14 @@ async function compactReplyRegressions(browser, origin) {
         assert.equal(await editor.getAttribute('aria-labelledby'), 'comment-reply-title');
         assert.equal(await editor.getAttribute('data-placeholder'), 'Напишите ответ…');
         assert.equal(await send.inputValue(), 'Ответить');
-        const context = await page.locator('.comment-reply-context').boundingBox();
-        const identity = await page.locator('.comment-public-auth').boundingBox();
+        // The parent's margin transition moves both controls together, even with reduced motion.
+        // Read both positions in one frame so the transition cannot run between measurements.
+        const [context, identity] = await page.locator('#add-comment[data-replying]').evaluate(block =>
+            ['.comment-reply-context', '.comment-public-auth'].map(selector => {
+                const {y, height} = block.querySelector(selector).getBoundingClientRect();
+                return {y, height};
+            }));
+        assert.ok(context.height > 0 && identity.height > 0, 'Both reply controls are visible');
         assert.ok(Math.abs(context.y - identity.y) < 6, 'The reply and identity share a line on desktop');
         await editor.fill('A reply draft');
         await help.click();
