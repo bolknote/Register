@@ -34,11 +34,15 @@ let serverLog = '';
 let serverError;
 
 async function prepareCommentForm(page, javaScriptEnabled) {
-    const link = page.locator('[data-comment-form-load]');
-    if (await link.count()) {
-        if (javaScriptEnabled) await link.scrollIntoViewIfNeeded();
-        else await Promise.all([page.waitForNavigation(), link.click()]);
+    if (javaScriptEnabled) {
+        // The observer can replace the placeholder while Playwright waits
+        // for its position to stabilize. Look up and scroll it in one task.
+        await page.evaluate(() => document.querySelector('[data-comment-form-deferred]')?.scrollIntoView());
+        await page.locator('#comment-form .comment-editor-surface').waitFor({state: 'visible'});
+        return;
     }
+    const link = page.locator('[data-comment-form-load]');
+    if (await link.count()) await Promise.all([page.waitForNavigation(), link.click()]);
 }
 
 async function runReplyJourney(browser, javaScriptEnabled) {
@@ -255,6 +259,7 @@ async function runGuestJourney(browser, javaScriptEnabled) {
         assert.equal(comments[0].shown, 0, 'A new guest is still held for normal moderation');
         await returnToArticle(page, javaScriptEnabled);
         if (javaScriptEnabled) {
+            await prepareCommentForm(page, true);
             await page.waitForFunction(key => localStorage.getItem(key) === null, storageKey);
             assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null,
                 'Only confirmed submission clears the browser draft');
@@ -397,6 +402,7 @@ async function runPasswordCommentJourney(browser, concurrent = false) {
         await page.goto(article);
         await prepareCommentForm(page, true);
         await page.reload();
+        await prepareCommentForm(page, true);
         assert.equal(database('SELECT COUNT(*) AS count FROM comments WHERE text LIKE ?', ['%' + text + '%'])[0].count, 1);
         assert.equal(await page.locator('#comment-form .comment-editor-surface').textContent(), '', 'Successful sending clears the recovered draft');
         console.log('Password comment E2E ' + browser.browserType().name() + ': failed login, retained reply, automatic send and no duplicates');
