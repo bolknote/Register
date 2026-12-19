@@ -170,6 +170,79 @@ final class QueueCest
 
     public function failedOpportunisticTaskDoesNotBlockBackupScheduling(IntegrationTester $I): void
     {
+        $pdo = $this->maintenanceDatabase();
+        $task = new MaintenanceProbe();
+        $task->runFailure = new \RuntimeException('Unavailable spool');
+
+        $maintenance = $this->maintenance($I, $pdo, $task);
+        $I->expectThrowable($task->runFailure, static fn(): bool => $maintenance->runIfDue());
+        $I->assertTrue($task->scheduled);
+        $I->assertIsArray($this->findJob($pdo, BackupQueueHandler::JOB_ID, BackupQueueHandler::CODE));
+        $I->assertSame('0', $I->grabScalar($pdo, 'SELECT value FROM config'));
+
+        $task->runFailure = null;
+        $I->assertTrue($maintenance->runIfDue());
+        $I->assertSame(1, (int)$this->job($pdo, BackupQueueHandler::JOB_ID, BackupQueueHandler::CODE)['generation']);
+        $I->assertNotSame('0', $I->grabScalar($pdo, 'SELECT value FROM config'));
+    }
+
+    public function failedProbeIsRetriedUnderLeaseEvenBetweenHourlyPasses(IntegrationTester $I): void
+    {
+        $pdo = $this->maintenanceDatabase();
+        $now = time();
+        $pdo->exec("UPDATE config SET value = '$now'");
+        $task = new MaintenanceProbe();
+        $task->probeFailure = new \RuntimeException('Probe failed');
+
+        $other = new MaintenanceProbe();
+        $maintenance = $this->maintenance($I, $pdo, $task, $other);
+        $I->assertTrue($maintenance->hasDueWork($now));
+        $I->expectThrowable($task->probeFailure, static fn(): bool => $maintenance->runIfDue($now));
+        $I->assertTrue($other->ran);
+        $I->assertFalse($other->scheduled);
+        $I->assertSame(0, (int)$I->grabScalar($pdo, 'SELECT COUNT(*) FROM queue'));
+
+        $task->probeFailure = new QueueTimeBudgetExceeded('Probe timeout');
+        $I->expectThrowable($task->probeFailure, static fn(): bool => $maintenance->hasDueWork($now));
+    }
+
+    public function failedHourlyTaskLeavesThePassDueAfterSchedulingOtherTasks(IntegrationTester $I): void
+    {
+        $pdo = $this->maintenanceDatabase();
+        $task = new MaintenanceProbe();
+        $task->scheduleFailure = new \RuntimeException('Cannot schedule');
+
+        $other = new MaintenanceProbe();
+        $maintenance = $this->maintenance($I, $pdo, $task, $other);
+        $I->expectThrowable($task->scheduleFailure, static fn(): bool => $maintenance->runIfDue());
+        $I->assertTrue($other->scheduled);
+        $I->assertSame('0', $I->grabScalar($pdo, 'SELECT value FROM config'));
+    }
+
+    public function deadlineOrUnclosedTransactionStopsFurtherMaintenance(IntegrationTester $I): void
+    {
+        $pdo = $this->maintenanceDatabase();
+        $task = new MaintenanceProbe();
+        $other = new MaintenanceProbe();
+        $maintenance = $this->maintenance($I, $pdo, $task, $other);
+        $task->runFailure = new QueueTimeBudgetExceeded('Deadline');
+        $I->expectThrowable($task->runFailure, static fn(): bool => $maintenance->runIfDue());
+        $I->assertFalse($other->ran);
+        $I->assertFalse($task->scheduled);
+
+        $pdo->beginTransaction();
+        $task->runFailure = new \RuntimeException('Transaction not closed');
+        $I->expectThrowable($task->runFailure, static fn(): bool => $maintenance->runIfDue());
+        $I->assertTrue($pdo->inTransaction());
+        $I->assertFalse($other->ran);
+        $I->assertFalse($other->scheduled);
+        $I->assertSame(0, (int)$I->grabScalar($pdo, 'SELECT COUNT(*) FROM queue'));
+
+        $pdo->rollBack();
+    }
+
+    private function maintenanceDatabase(): \PDO
+    {
         // A shutdown worker runs outside the integration suite's request transaction.
         $pdo = new \PDO('sqlite::memory:');
         $pdo->exec('CREATE TABLE config (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
@@ -179,39 +252,19 @@ final class QueueCest
             available_at INTEGER, priority INTEGER, attempts INTEGER, last_error TEXT, failed_at INTEGER,
             PRIMARY KEY (id, code)
         )');
-        $task = new class implements OpportunisticMaintenanceTaskInterface {
-            public bool $scheduled = false;
+        return $pdo;
+    }
 
-            #[\Override]
-            public function hasDueWork(int $now, QueueExecutionBudget $budget): bool
-            {
-                return true;
-            }
-
-            #[\Override]
-            public function runIfDue(int $now, QueueExecutionBudget $budget): bool
-            {
-                throw new \RuntimeException('Unavailable spool');
-            }
-
-            #[\Override]
-            public function schedule(int $now, QueueExecutionBudget $budget): void
-            {
-                $this->scheduled = true;
-            }
-        };
-        $maintenance = new ScheduledMaintenance(
+    private function maintenance(IntegrationTester $I, \PDO $pdo, MaintenanceProbe ...$tasks): ScheduledMaintenance
+    {
+        return new ScheduledMaintenance(
             $pdo,
             '',
             new QueuePublisher($pdo, ''),
             $I->grabService(ContentPublicationScheduler::class),
             true,
-            $task,
+            ...$tasks,
         );
-
-        $I->expectThrowable(new \RuntimeException('Unavailable spool'), static fn(): bool => $maintenance->runIfDue());
-        $I->assertTrue($task->scheduled);
-        $I->assertIsArray($this->findJob($pdo, BackupQueueHandler::JOB_ID, BackupQueueHandler::CODE));
     }
 
     public function maintenanceContinuesInBoundedQueueBatches(IntegrationTester $I): void
@@ -317,12 +370,7 @@ final class QueueCest
         $I->assertTrue($dbLayer->indexExists('queue', 'due_idx'));
         $I->assertTrue($dbLayer->tableExists(QueueSchema::LEASE_TABLE));
 
-        $statement = $this->pdo($I)->query("SELECT value FROM config WHERE name = 'REGISTER_LAST_MAINTENANCE'");
-        if ($statement === false) {
-            throw new \RuntimeException('Unable to query migrated maintenance config.');
-        }
-
-        $I->assertSame('0', $statement->fetchColumn());
+        $I->assertSame('0', $I->grabScalar($this->pdo($I), "SELECT value FROM config WHERE name = 'REGISTER_LAST_MAINTENANCE'"));
     }
 
     public function executionBudgetDefersWithoutConsumingRetryAttempts(IntegrationTester $I): void
@@ -802,6 +850,49 @@ final class QueueCest
 
         $statement->execute(['id' => $id, 'code' => $code]);
         return $statement->fetch(\PDO::FETCH_ASSOC);
+    }
+}
+
+final class MaintenanceProbe implements OpportunisticMaintenanceTaskInterface
+{
+    public ?\RuntimeException $probeFailure = null;
+
+    public ?\RuntimeException $runFailure = null;
+
+    public ?\RuntimeException $scheduleFailure = null;
+
+    public bool $ran = false;
+
+    public bool $scheduled = false;
+
+    #[\Override]
+    public function hasDueWork(int $now, QueueExecutionBudget $budget): bool
+    {
+        if ($this->probeFailure !== null) {
+            throw $this->probeFailure;
+        }
+
+        return true;
+    }
+
+    #[\Override]
+    public function runIfDue(int $now, QueueExecutionBudget $budget): bool
+    {
+        $this->ran = true;
+        if ($this->runFailure !== null) {
+            throw $this->runFailure;
+        }
+
+        return true;
+    }
+
+    #[\Override]
+    public function schedule(int $now, QueueExecutionBudget $budget): void
+    {
+        $this->scheduled = true;
+        if ($this->scheduleFailure !== null) {
+            throw $this->scheduleFailure;
+        }
     }
 }
 

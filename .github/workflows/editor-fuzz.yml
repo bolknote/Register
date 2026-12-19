@@ -1,0 +1,64 @@
+name: Nightly editor fuzzing
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Optional first seed from a previous run
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  editor-fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+        suite: [fuzz, fuzz-media]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          php-version: '8.3'
+          extensions: dom, gd, mbstring, pdo_sqlite, sodium
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: _tests/browser/editor/package-lock.json
+      - name: Install editor test dependencies
+        working-directory: _tests/browser/editor
+        run: |
+          npm ci
+          npx playwright install --with-deps "${{ matrix.browser }}"
+      - name: Run seeded editor tests
+        working-directory: _tests/browser/editor
+        env:
+          EDITOR_TEST_BROWSER: ${{ matrix.browser }}
+          EDITOR_FUZZ_SEED: ${{ inputs.seed }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          # Reserve a separate range per run. Retries keep the same run number.
+          export EDITOR_FUZZ_SEED="${EDITOR_FUZZ_SEED:-$((20000000 + GITHUB_RUN_NUMBER * 100))}"
+          if [[ ! "$EDITOR_FUZZ_SEED" =~ ^[0-9]{1,10}$ ]] || (( 10#$EDITOR_FUZZ_SEED > 4294967266 )); then
+            echo "::error::Choose a first seed between 0 and 4294967266 (30 unsigned 32-bit seeds)."
+            exit 1
+          fi
+          echo "EDITOR_FUZZ_SEED=$EDITOR_FUZZ_SEED EDITOR_TEST_BROWSER=$EDITOR_TEST_BROWSER npm run test:$SUITE"
+          npm run "test:$SUITE"
+      - name: Save reports and failing sequences for replay
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: editor-${{ matrix.suite }}-${{ matrix.browser }}
+          path: _tests/_output/editor-fuzz*/
+          if-no-files-found: warn

@@ -121,6 +121,11 @@ final class PublicAuthSchema
         $dbLayer->dropTable(self::MAGIC_LINKS_TABLE);
         $dbLayer->dropTable(self::FLOWS_TABLE);
         $dbLayer->dropTable(self::IDENTITIES_TABLE);
+        // A fresh or partially removed schema has no comment metadata to inspect.
+        if (!$dbLayer->tableExists(CommentSchema::TABLE_NAME)) {
+            return;
+        }
+
         if ($dbLayer->foreignKeyExists(CommentSchema::TABLE_NAME, 'fk_user')) {
             $dbLayer->dropForeignKey(CommentSchema::TABLE_NAME, 'fk_user');
         }

@@ -61,9 +61,11 @@ try {
     console.log('Production asset totals:', JSON.stringify(report.totals));
     // The disposable fixture reuses the local Composer install; release archives never contain symlinks.
     await symlink(resolve(root, '_vendor'), resolve(publicRoot, '_vendor'), 'dir');
-    for (const script of ['e2e.mjs', 'guest-comment-e2e.mjs']) {
+    for (const [script, cache] of [['e2e.mjs', '0'], ['guest-comment-e2e.mjs', '0'], ['guest-comment-e2e.mjs', '1']]) {
+        console.log(`Production assets: ${script}, early cache=${cache}`);
         execFileSync(process.execPath, [resolve(directory, script)], {
-            cwd: root, stdio: 'inherit', env: {...process.env, REGISTER_E2E_ROOT: publicRoot},
+            cwd: root, stdio: 'inherit',
+            env: {...process.env, REGISTER_E2E_ROOT: publicRoot, REGISTER_E2E_CACHE: cache},
         });
     }
 } finally {

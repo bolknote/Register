@@ -57,6 +57,15 @@ final class PublicAuthCest
         $I->setConfigValue(PublicAuthSettings::EMAIL_ENABLED_CONFIG_KEY, '1');
     }
 
+    public function dropBeforeFirstInstallDoesNotRequireCommentsTable(\IntegrationTester $I): void
+    {
+        $fresh = $I->createAdminApplication(['db_prefix' => 'fresh_'])->container->get(DbLayer::class);
+        $I->assertFalse($fresh->tableExists(CommentSchema::TABLE_NAME));
+        PublicAuthSchema::drop($fresh);
+        $I->assertFalse($fresh->tableExists(PublicAuthSchema::IDENTITIES_TABLE));
+        $I->assertTrue($I->grabService(DbLayer::class)->tableExists(CommentSchema::TABLE_NAME));
+    }
+
     public function testGuestFormTokenKeepsPageEtagStableWithinAnHour(\IntegrationTester $I): void
     {
         /** @var PublicAuthFormToken $formToken */

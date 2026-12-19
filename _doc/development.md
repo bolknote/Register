@@ -50,6 +50,41 @@ Search-ranking changes can be compared against a judged synthetic corpus with
 `php tools/evaluate-search.php`. See [Search relevance](search-relevance.md) for the metrics,
 experimental BM25F scorer and the format for evaluating a separate installation's corpus.
 
+## CI and release checks
+
+The database jobs run integration tests against an empty `register_test` database before
+acceptance tests reset it. Use a disposable server. The backup test also creates and drops
+a separate, randomly named restore database. Install the matching dump and restore clients
+(`mysqldump` and `mysql`, or `pg_dump` and `psql`) and grant the test account permission
+to create and drop databases. The test verifies the encrypted archive, media bytes, database
+checksum and restored application data. PHP tests require the ZIP and SQLite extensions.
+
+Quality measures unit and integration coverage on SQLite with PHP 8.5 and PCOV.
+The report covers `_include/src`, `_include/admin-yard/src` and `_extensions`. Coverage
+must stay at or above 80% and may drop by at most 0.1 percentage points relative to
+the pull request base or previous push. Both revisions use the same runner and filters.
+The Clover XML is uploaded as `php-coverage`. To compare with the previous commit locally, run
+
+```bash
+bash tools/quality/coverage.sh "$(git rev-parse HEAD^)"
+```
+
+The browser job runs guest comments on production assets both with and without the early
+page cache. At 02:17 UTC the separate nightly workflow runs both editor fuzzers in Chromium,
+Firefox and WebKit. A rerun uses the same range of seeds. For a manual run, enter the first
+seed in the workflow or replay an individual failure from its JSON artifact at the recorded
+commit. With Playwright and its browsers installed, use the matching command below.
+
+```bash
+EDITOR_TEST_BROWSER=chromium EDITOR_FUZZ_SEED=20000100 npm --prefix _tests/browser/editor run test:fuzz
+EDITOR_TEST_BROWSER=webkit EDITOR_FUZZ_REPLAY=/absolute/path/to/webkit-20000119.json npm --prefix _tests/browser/editor run test:fuzz-media
+```
+
+Before publishing an edge, candidate or stable release, CI runs `bash tools/quality/test-release.sh`
+after `composer build:release -- dist/release`. This requires one ZIP in the output directory.
+It restores an encrypted SQLite backup, checks that a failed backup leaves the site intact,
+recovers an interrupted file switch and retries a failed migration using the built ZIP.
+
 ## Code navigation
 
 The repository includes a CodeGraph MCP configuration in `.codex/config.toml` and indexing

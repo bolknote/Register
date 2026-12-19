@@ -21,6 +21,17 @@ class IntegrationTester extends \Codeception\Actor
 {
     use _generated\IntegrationTesterActions;
 
+    /** Read a single value from a specific test database. */
+    public function grabScalar(PDO $connection, string $sql): mixed
+    {
+        $statement = $connection->query($sql);
+        if ($statement === false || ($value = $statement->fetchColumn()) === false) {
+            throw new RuntimeException('Expected one value for ' . $sql);
+        }
+
+        return $value;
+    }
+
     public function login(string $username = 'admin', string $userpass = ''): void
     {
         $I = $this;

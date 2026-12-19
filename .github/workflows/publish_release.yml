@@ -140,6 +140,9 @@ jobs:
           SOURCE_DATE_EPOCH="$source_epoch" \
             composer build:release -- dist/release
 
+      - name: Restore a backup and recover interrupted upgrades before publication
+        run: bash tools/quality/test-release.sh
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
