@@ -378,6 +378,38 @@ async function richDraftRegressions(browser, origin) {
     });
 }
 
+async function concurrentSubmissionRegression(browser, origin) {
+    const context = await browser.newContext();
+    try {
+        const url = origin + '/all/auth-example';
+        const html = richFixtureHtml(await (await context.request.get(fixtureUrl(origin) + '&user=Reader')).text());
+        await context.route(url, route => route.fulfill({contentType: 'text/html', body: html}));
+        const [first, second] = await Promise.all([context.newPage(), context.newPage()]);
+        await Promise.all([first.goto(url), second.goto(url)]);
+        const surface = '#comment-form .comment-editor-surface';
+        await first.locator(surface).fill('Ready to send');
+        await second.locator('.comment-reply').click();
+        await second.locator(surface).fill('Independent unsent reply');
+        // The second tab reloads before a receipt confirms the first comment.
+        let fields;
+        await first.route('**/all/auth-example', async route => {
+            fields = new URLSearchParams(route.request().postData());
+            await route.fulfill({contentType: 'text/html', body: 'Awaiting confirmation'});
+        });
+        await first.locator('.comment-submit').click();
+        await first.getByText('Awaiting confirmation').waitFor();
+        assert.equal(fields.get('text'), 'Ready to send');
+        assert.ok(fields.get('comment_version'));
+        assert.equal(await first.evaluate(key => JSON.parse(sessionStorage.getItem(key)).version, draftKey),
+            fields.get('comment_version'), 'The sender retains the version for its receipt');
+        assert.equal(await second.evaluate(key => JSON.parse(localStorage.getItem(key)).text, draftKey),
+            'Independent unsent reply', 'The pending submission preserves the competing draft');
+        await second.reload();
+        assert.equal(await second.locator(surface).textContent(), 'Independent unsent reply');
+        assert.equal(await second.locator('.comment-parent-id').inputValue(), '12');
+    } finally { await context.close(); }
+}
+
 async function storageRegressions(browser, origin) {
     for (const full of ['sessionStorage', 'localStorage']) {
         await withPage(browser, async page => {
@@ -700,6 +732,7 @@ export async function runCommentSubmissionRegressions(browser, origin) {
     await automaticLinkRegressions(browser, origin);
     await deferredFormRegressions(browser, origin);
     await richDraftRegressions(browser, origin);
+    await concurrentSubmissionRegression(browser, origin);
     await storageRegressions(browser, origin);
     await queryRouteRegressions(browser, origin);
     await dialogFallbackRegressions(browser, origin);

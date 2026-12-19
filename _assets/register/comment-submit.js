@@ -154,8 +154,13 @@
         }
         drafts.set(path(form), data);
         let stored = false;
-        for (const kind of ['localStorage', 'sessionStorage']) {
+        // A submission assigns a new version, but it isn't an edit. If another
+        // tab wrote a different reply while we were signing in, keep that
+        // shared copy and the pending submission in their respective tabs.
+        // Retain the localStorage fallback when sessionStorage is unavailable.
+        for (const kind of ['sessionStorage', 'localStorage']) {
             try { window[kind].setItem(prefix + path(form), JSON.stringify(data)); stored = true; } catch (_) { /* Keep the live draft. */ }
+            if (stored && submitting && previous && !sameComment(previous, data)) break;
         }
         return stored;
     }
