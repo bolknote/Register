@@ -3681,15 +3681,66 @@
         return element.contains(range.commonAncestorContainer);
     }
 
+    const inlineFormatting = 'a, abbr, b, cite, code, del, em, i, ins, kbd, mark, nobr, s, small, span, strong, sub, sup, tt, u';
+
     function normalizeListBreaks(body) {
-        // WebKit inserts <li><br></li> directly inside a list item when
-        // breaking before bare text after a paragraph. The HTML parser would
-        // close the outer item early and orphan all following text on save.
-        body.querySelectorAll('li > li').forEach(item => {
-            if (item.childNodes.length === 1 && item.firstChild.nodeName === 'BR') {
-                item.replaceWith(item.firstChild);
+        // WebKit can insert an orphan LI for a soft break after a block,
+        // repeating the surrounding inline formatting around the BR.
+        body.querySelectorAll('li li:not(ul > li, ol > li, menu > li)').forEach(item => {
+            let parent = item.parentElement;
+            while (parent.matches(inlineFormatting)) parent = parent.parentElement;
+            if (parent.tagName !== 'LI' || item.closest('[contenteditable="false"]')) return;
+            let line = item;
+            while (line.childNodes.length === 1 && line.firstElementChild?.matches(inlineFormatting)) {
+                line = line.firstElementChild;
+            }
+            if (line.childNodes.length === 1 && line.firstChild.nodeName === 'BR') {
+                item.replaceWith(line.firstChild);
             }
         });
+    }
+
+    // Chromium can split the LI instead of the paragraph and move its
+    // suffix past the item's following blocks, including nested lists.
+    function splitListParagraph(event, state) {
+        if (event.target !== state.body || !event.cancelable || event.defaultPrevented) return false;
+        const selection = window.getSelection();
+        const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+        if (!range || !rangeIsInside(state.body, range)) return false;
+        const node = range.commonAncestorContainer;
+        const paragraph = (node instanceof Element ? node : node.parentElement).closest('p');
+        const item = paragraph?.closest('li, td, th, [contenteditable="false"]');
+        if (item?.tagName !== 'LI' || !state.body.contains(item) || paragraph.closest(formattingAttachment)
+            || paragraph.querySelector('img, video, audio, [contenteditable="false"]')) return false;
+        let branch = paragraph;
+        while (branch !== item && !branch.nextElementSibling) branch = branch.parentElement;
+        if (branch === item) return false;
+
+        const tail = range.cloneRange();
+        tail.collapse(false);
+        tail.setEnd(paragraph, paragraph.childNodes.length);
+        if (!inlineFragmentHasContent(tail.cloneContents())) return false;
+        event.preventDefault();
+        state.history?.before('insertParagraph');
+        const next = paragraph.cloneNode(false);
+        next.removeAttribute('id');
+        next.append(tail.extractContents());
+        range.deleteContents();
+        // extractContents clones the ancestors of a partial text selection.
+        // Keep each anchor on only one side of the split.
+        const anchors = new Set(Array.from(paragraph.querySelectorAll('[id]'), element => element.id));
+        next.querySelectorAll('[id]').forEach(element => {
+            if (anchors.has(element.id)) element.removeAttribute('id');
+        });
+        if (!inlineFragmentHasContent(paragraph)) paragraph.append(document.createElement('br'));
+        paragraph.after(next);
+        let first = next;
+        while (first.firstChild instanceof Text || first.firstChild?.matches?.(inlineFormatting)) first = first.firstChild;
+        range.setStart(first, 0);
+        range.collapse(true);
+        selectRange(state, range);
+        state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertParagraph'}));
+        return true;
     }
 
     // WebKit can skip beforeinput altogether if the last selected node
@@ -3976,7 +4027,42 @@
         return true;
     }
 
+    // Native paste can put paragraphs inside an italic or bold run. Split
+    // the run around each block before wrapping the remaining text in P.
+    function liftInlineBlocks(source) {
+        for (const mark of Array.from(source.children)) {
+            if (!mark.matches(inlineFormatting) || mark.matches('[contenteditable="false"]')
+                || !mark.querySelector(formattingBlock)) continue;
+            liftInlineBlocks(mark);
+            let run = null;
+            const copy = () => {
+                const wrapper = mark.cloneNode(false);
+                mark.removeAttribute('id');
+                return wrapper;
+            };
+            for (const child of Array.from(mark.childNodes)) {
+                if (child instanceof Element && child.matches(formattingBlock)) {
+                    if (child.matches('p, h1, h2, h3, h4, h5, h6, pre')) {
+                        const wrapper = copy();
+                        wrapper.append(...child.childNodes);
+                        child.append(wrapper);
+                    }
+                    mark.before(child);
+                    run = null;
+                } else {
+                    if (!run) {
+                        run = copy();
+                        mark.before(run);
+                    }
+                    run.append(child);
+                }
+            }
+            mark.remove();
+        }
+    }
+
     function splitParagraphs(source, target, {start, end}) {
+        liftInlineBlocks(source);
         let paragraph = null;
         Array.from(source.childNodes).forEach(node => {
             if (node instanceof Text && node.length === 0) return;
@@ -4062,7 +4148,7 @@
             // Chromium can create <p><ol>…</ol></p> while editing. Do not carry
             // that invalid wrapper into the resulting paragraphs or saved HTML.
             Array.from(state.body.querySelectorAll('p')).reverse().forEach((paragraph) => {
-                if (!Array.from(paragraph.children).some(node => node.matches(formattingBlock))) return;
+                if (!paragraph.querySelector(formattingBlock)) return;
                 const replacement = document.createDocumentFragment();
                 splitParagraphs(paragraph, replacement, markers);
                 paragraph.replaceWith(replacement);
@@ -4334,9 +4420,7 @@
             return false;
         }
         const block = styledBlockAtCaretEnd(state.body, window.getSelection());
-        if (!block) {
-            return false;
-        }
+        if (!block) return splitListParagraph(event, state);
         event.preventDefault();
         const empty = (block.tagName === 'PRE' ? block.textContent === '' : block.textContent.trim() === '')
             && !block.querySelector('img, audio, video, figure, hr, table, ul, ol, [data-post-html-source]');

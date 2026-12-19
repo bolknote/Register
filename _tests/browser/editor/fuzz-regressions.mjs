@@ -49,10 +49,10 @@ export async function runFuzzRegressions(browser, origin) {
     drag.html = '<blockquote>' + picture('A') + '</blockquote><ul><li>' + picture('B') + '</li></ul><p>After</p>';
     tests.push({name: 'drag-into-list-caption', test: drag});
 
-    // Reduced cases from the 20000100 run. Explicit endpoints are stable
+    // Reduced cases from seeded runs. Explicit endpoints are stable
     // across browsers even when native editing splits text nodes differently.
-    const add = (name, initial, operation, check) => tests.push({
-        name, test: {initial, operations: [{a: 0, b: 1, ...operation}]}, check,
+    const add = (name, initial, operations, check) => tests.push({
+        name, test: {initial, operations: [operations].flat().map(op => ({a: 0, b: 1, ...op}))}, check,
     });
     const all = format => ({kind: 'format', format, nativeSelectAll: true});
     const point = (selector, offset) => ({selector, offset});
@@ -65,6 +65,52 @@ export async function runFuzzRegressions(browser, origin) {
         assert.equal(await body.locator('li').count(), 1);
         assert.equal(await body.locator('li br').count(), 1);
     });
+    // Reduced cases from the 38041700 run. Type at the resulting caret as
+    // well as checking document order and the save/reopen round trip.
+    for (const collapsed of [false, true]) {
+        add('enter-before-nested-list-' + (collapsed ? 'caret' : 'selection'),
+            '<ul><li><blockquote><p><br><span>outer</span></p></blockquote><ul><li>nested</li></ul></li></ul>', [
+                {kind: 'enter', start: point('span', 0), end: point('span', 3), backwards: true, collapsed},
+                {kind: 'type', text: 'X', keepSelection: true},
+            ], async body => {
+                const suffix = collapsed ? 'Xouter' : 'Xer';
+                assert.equal(await body.textContent(), suffix + 'nested');
+                assert.deepEqual(await body.locator('blockquote p').allTextContents(), ['', suffix]);
+                assert.equal(await body.locator('li > ul > li').textContent(), 'nested');
+            });
+    }
+    add('enter-preserves-marked-text-and-anchors',
+        '<ol><li><p id="intro"><strong id="word">beforeafter</strong></p><p>next</p></li></ol>', [
+            {kind: 'enter', start: point('strong', 6), collapsed: true},
+            {kind: 'type', text: 'X', keepSelection: true},
+        ], async body => {
+            assert.deepEqual(await body.locator('p strong').allTextContents(), ['before', 'Xafter']);
+            assert.equal(await body.locator('#intro').count(), 1);
+            assert.equal(await body.locator('#word').count(), 1);
+        });
+    add('paragraph-after-multiline-italic-paste', '<ol><li>First<br><i>next line</i></li></ol>', [
+        {kind: 'paste-text', text: 'Sample', start: point('i', 4), collapsed: true},
+        {kind: 'format', format: 'paragraph', start: point('li', 5), collapsed: true},
+    ], async body => {
+        assert.equal(await body.locator('p p').count(), 0);
+        assert.match(await body.locator('p').first().textContent(), /^First/u);
+        assert.equal((await body.textContent()).replace(/\s/gu, ''), 'FirstnextSamplenextlinelastlineline');
+    });
+    add('soft-break-after-formatted-nested-list', '<ul><li><strong>tail</strong></li></ul>', [
+        {kind: 'paste-html', text: 'Sample', start: point('strong', 0), collapsed: true},
+        {kind: 'linebreak', edge: 'start', a: 0.99, b: 0.99, collapsed: true},
+        {kind: 'type', text: 'X', keepSelection: true},
+    ], async body => {
+        assert.equal(await body.locator('li li:not(ul > li, ol > li)').count(), 0);
+        assert.match(await body.textContent(), /Xtail$/u);
+    });
+    add('paragraph-preserves-formatting-across-pasted-blocks',
+        '<ol><li>First<strong><i>one<p>two</p>three</i></strong></li></ol>', {
+            kind: 'format', format: 'paragraph', start: point('li', 3), collapsed: true,
+        }, async body => {
+            assert.deepEqual(await body.locator('p strong i').allTextContents(), ['one', 'two', 'three']);
+            assert.deepEqual(await body.locator('p').allTextContents(), ['Firstone', 'two', 'three']);
+        });
     add('list-with-bidi-and-pre', '<p><span>שלום مرح<br>با</span></p><pre>line 1\nA &lt; B\nline 3</pre>',
         all('unordered-list'), async body => {
             assert.deepEqual(await body.locator('ul > li').allTextContents(), ['שלום مرحبا', 'line 1A < Bline 3']);
