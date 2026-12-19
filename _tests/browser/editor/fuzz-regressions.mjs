@@ -48,7 +48,56 @@ export async function runFuzzRegressions(browser, origin) {
     const drag = structuredClone(tests[4].test);
     drag.html = '<blockquote>' + picture('A') + '</blockquote><ul><li>' + picture('B') + '</li></ul><p>After</p>';
     tests.push({name: 'drag-into-list-caption', test: drag});
-    for (const {name, test} of tests) {
+
+    // Reduced cases from the 20000100 run. Explicit endpoints are stable
+    // across browsers even when native editing splits text nodes differently.
+    const add = (name, initial, operation, check) => tests.push({
+        name, test: {initial, operations: [{a: 0, b: 1, ...operation}]}, check,
+    });
+    const all = format => ({kind: 'format', format, nativeSelectAll: true});
+    const point = (selector, offset) => ({selector, offset});
+    add('empty-range-before-grapheme', '<ul><li><span>e\u0301 и 🇷🇺</span></li></ul>', {
+        kind: 'delete', start: {...point('li', 0), element: true}, end: point('span', 0),
+    }, async body => assert.equal(await body.textContent(), 'e\u0301 и 🇷🇺'));
+    add('soft-break-after-list-paragraph', '<ol><li><p>First</p>Second</li></ol>', {
+        kind: 'linebreak', collapsed: true, edge: 'start', a: 0.9, b: 0.9,
+    }, async body => {
+        assert.equal(await body.locator('li').count(), 1);
+        assert.equal(await body.locator('li br').count(), 1);
+    });
+    add('list-with-bidi-and-pre', '<p><span>שלום مرح<br>با</span></p><pre>line 1\nA &lt; B\nline 3</pre>',
+        all('unordered-list'), async body => {
+            assert.deepEqual(await body.locator('ul > li').allTextContents(), ['שלום مرحبا', 'line 1A < Bline 3']);
+            assert.equal(await body.locator('li br').count(), 3);
+        });
+    add('quote-across-caption', '<p>One</p>' + picture('A') + '<p>Two</p>', all('quote'), async body => {
+        assert.equal(await body.locator('.post-picture > .post-caption').textContent(), 'Caption A');
+        assert.equal((await body.locator('blockquote').allTextContents()).join(''), 'OneTwo');
+    });
+    add('heading-across-cells', '<pre>Start</pre><table><tbody><tr><td>Middle</td><td><p>End</p></td></tr></tbody></table>',
+        all('h2'), async body => assert.deepEqual(await body.locator('h2').allTextContents(), ['Start', 'Middle', 'End']));
+    add('code-preserves-nested-list', '<ul><li>Outer<ol><li>Inner</li></ol>After</li></ul>', all('code'), async body => {
+        assert.deepEqual(await body.locator('li > pre').allTextContents(), ['Outer', 'Inner', 'After']);
+        assert.equal(await body.locator('pre ol, pre pre').count(), 0);
+    });
+    add('paragraph-after-nested-list', '<ul><li>Outer<ol><li>Nested</li></ol></li></ul><p>l.</p>', {
+        kind: 'format', format: 'paragraph', start: point('ol li', 6), end: point('p', 2), backwards: true,
+    });
+    add('caret-in-formatted-pre', '<pre><strong>👩🏽‍💻</strong> tail\ntext</pre>', {
+        kind: 'format', format: 'paragraph', start: point('strong', 7), collapsed: true,
+    }, async body => assert.equal(await body.locator('p strong').textContent(), '👩🏽‍💻'));
+    add('switch-middle-list-item', '<ol start="5"><li>Keep</li><li>Change</li><li>Last</li></ol>', {
+        kind: 'format', format: 'unordered-list', start: point('li:nth-child(2)', 2), collapsed: true,
+    }, async body => {
+        assert.deepEqual(await body.locator('ol').evaluateAll(lists => lists.map(list => list.start)), [5, 7]);
+        assert.deepEqual(await body.locator('ul li').allTextContents(), ['Change']);
+    });
+    tests.push({name: 'delete-all-with-trailing-html', test: {
+        runner: 'fuzz-media-state.mjs',
+        html: '<p>Before</p>' + picture('A') + '<div class="post-html-block" data-post-html-source="&lt;p&gt;End&lt;/p&gt;"><p>End</p></div>',
+        operations: [{kind: 'delete-all'}],
+    }});
+    for (const {name, test, check} of tests) {
         const session = await openFuzzEditor(browser, origin, test.initial || test.html);
         try {
             if (test.runner === 'fuzz-media-state.mjs') {
@@ -61,6 +110,7 @@ export async function runFuzzRegressions(browser, origin) {
                 for (const operation of test.operations) await timed(applyMediaFuzzAction(session, operation), 12000);
             } else {
                 for (const operation of test.operations) await timed(applyFuzzAction(session, {...operation, ui: true}));
+                if (check) await check(session.body);
                 if (name === 'code-freezes-after-caption' || name === 'code-with-nested-attachments') {
                     const text = await session.body.locator('pre').allTextContents();
                     assert.ok(text.includes('Before') && text.includes('After'));
@@ -75,7 +125,7 @@ export async function runFuzzRegressions(browser, origin) {
                 await timed(historyRoundTrip(session));
             }
             await timed(saveRoundTrip(session), 12000);
-            assert.deepEqual(session.errors, [], test.name + ': browser errors');
+            assert.deepEqual(session.errors, [], name + ': browser errors');
         } finally { await timed(session.page.close(), 3000).catch(() => {}); }
         console.log(`${browser.browserType().name()} fuzz regression: ${name}`);
     }

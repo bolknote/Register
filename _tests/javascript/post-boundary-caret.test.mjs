@@ -626,10 +626,13 @@ test('Enter in an empty quote changes it into a paragraph without adding another
     const state = {body, form: new FakeHTMLElement(), card: new FakeHTMLElement()};
 
     assert.equal(harness.helpers.exitQuoteOnEnter({key: 'Enter', preventDefault() {}}, state), true);
-    assert.equal(harness.commands.length, 1);
-    assert.equal(harness.commands[0].command, 'formatBlock');
-    assert.equal(harness.commands[0].value, 'p');
-    assert.equal(harness.commands[0].range.startContainer, quote);
+    assert.equal(body.childNodes.length, 1);
+    assert.equal(body.firstChild.tagName, 'P');
+    assert.equal(body.firstChild.firstChild.tagName, 'BR');
+    assert.equal(harness.currentRange().startContainer, body.firstChild);
+    assert.equal(harness.currentRange().startOffset, 0);
+    assert.equal(harness.currentRange().collapsed, true);
+    assert.equal(state.bodyDirty, true);
 });
 
 test('Enter at the end of block code starts a normal paragraph and Shift+Enter stays in code', function () {

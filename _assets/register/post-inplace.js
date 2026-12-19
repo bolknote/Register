@@ -3681,12 +3681,51 @@
         return element.contains(range.commonAncestorContainer);
     }
 
-    function protectListSelectionDeletion(event, state) {
+    function normalizeListBreaks(body) {
+        // WebKit inserts <li><br></li> directly inside a list item when
+        // breaking before bare text after a paragraph. The HTML parser would
+        // close the outer item early and orphan all following text on save.
+        body.querySelectorAll('li > li').forEach(item => {
+            if (item.childNodes.length === 1 && item.firstChild.nodeName === 'BR') {
+                item.replaceWith(item.firstChild);
+            }
+        });
+    }
+
+    // WebKit can skip beforeinput altogether if the last selected node
+    // is a non-editable block. Handle the editor's exact Select All range.
+    function deleteWholeBody(state, event, inputType) {
+        if (event.target !== state.body || event.defaultPrevented || !event.cancelable) return false;
+        const selection = window.getSelection();
+        const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+        if (!range || range.collapsed || range.startContainer !== state.body || range.startOffset !== 0
+            || range.endContainer !== state.body || range.endOffset !== state.body.childNodes.length) return false;
+        event.preventDefault();
+        const clear = () => {
+            state.body.replaceChildren();
+            selection.collapse(state.body, 0);
+            state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType}));
+        };
+        if (state.history) state.history.transact(clear);
+        else clear();
+        return true;
+    }
+
+    function protectSelectionDeletion(event, state) {
         const selection = window.getSelection();
         const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
         if (!range || range.collapsed || !rangeIsInside(state.body, range)) return;
         const first = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
         const last = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
+        // Two different DOM points can represent the same visible caret.
+        // Native forward deletion would consume the next unselected grapheme.
+        const block = 'li, p, h1, h2, h3, h4, h5, h6, pre, blockquote, div, td, th';
+        if (first.closest(block) === last.closest(block) && range.toString() === ''
+            && !range.cloneContents().querySelector('br, hr, img, audio, video, table, [contenteditable="false"]')) {
+            event.preventDefault();
+            selection.collapseToStart();
+            return;
+        }
         const item = first.closest('li');
         const following = last.closest('p, h1, h2, h3, h4, h5, h6, pre');
         if (!item || !following || item.contains(following)) return;
@@ -3727,15 +3766,19 @@
             protectSelectedMediaBoundary(state.body);
             const bodyBefore = state.body.innerHTML;
             state.body.focus();
-            if (command === 'formatBlock') {
-                if ((value === 'p' && paragraphsFromSelectedLists(state)) || formatSeparatedTextBlocks(state, value)) {
-                    state.bodyDirty = true;
-                    return true;
+            if (command === 'formatBlock' || command === 'insertOrderedList' || command === 'insertUnorderedList') {
+                // Native block commands can duplicate cells, split captions or
+                // reorder text when the range spans different block types.
+                const changed = command === 'formatBlock'
+                    ? (value === 'p' && paragraphsFromSelectedLists(state)) || formatTextBlocks(state, value)
+                    : formatListWithSelection(state, command);
+                if (state.body.innerHTML !== bodyBefore) {
+                    normalizeMediaBodyStructure(state.body);
+                    markBodyChanged(state);
                 }
+                return changed;
             }
-            const changed = command === 'insertOrderedList' || command === 'insertUnorderedList'
-                ? formatListWithSelection(state, command)
-                : document.execCommand(command, false, value);
+            const changed = document.execCommand(command, false, value);
             if (command === 'removeFormat' && selectionIsInside(state.body)) {
                 // Firefox's native removeFormat does not remove our <tt> marks.
                 const range = window.getSelection().getRangeAt(0);
@@ -3773,60 +3816,80 @@
         } finally { start.remove(); end.remove(); }
     }
 
-    function formatSeparatedTextBlocks(state, tag) {
+    const formattingBlock = 'p, div, table, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6, figure, hr';
+    const formattingAttachment = '.post-picture, .post-media-picture, figure, [data-post-html-source]';
+
+    function selectedBlockContents(body, range, include) {
+        if (range.collapsed) {
+            include(range.startContainer);
+            return;
+        }
+        // The extra caret line after PRE or TABLE is not authored content.
+        const tail = body.lastElementChild;
+        const skipTail = tail?.matches('p.post-editor-body-paragraph') && editorBoundaryParagraphIsEmpty(tail);
+        const visit = node => {
+            if (!skipTail || !tail.contains(node)) include(node);
+        };
+        textPortionsInRange(body, range).forEach(({node}) => visit(node));
+        body.querySelectorAll('br, img, audio, video, hr, p:empty, li:empty, ' + formattingAttachment).forEach(node => {
+            if (range.intersectsNode(node)) visit(node);
+        });
+    }
+
+    // A list item, quote or table cell can contain both bare text and
+    // other blocks. Only wrap contiguous inline content touched by the range.
+    function wrapInlineRuns(container, tag, markers) {
+        const range = document.createRange();
+        range.setStartAfter(markers.start);
+        range.setEndBefore(markers.end);
+        const blocks = [];
+        let run = [];
+        function flush() {
+            if (!run.length) return;
+            const selected = run.some(node => node === markers.start || node === markers.end || range.intersectsNode(node));
+            const content = run.some(node => node !== markers.start && node !== markers.end
+                && (node instanceof Element || node.textContent.trim() !== ''));
+            if (selected && (content || (run.includes(markers.start) && run.includes(markers.end)))) {
+                const block = document.createElement(tag);
+                run[0].before(block);
+                block.append(...run);
+                blocks.push(block);
+            }
+            run = [];
+        }
+        Array.from(container.childNodes).forEach(node => {
+            if (node instanceof Element && node.matches(formattingBlock)) flush();
+            else run.push(node);
+        });
+        flush();
+        return blocks;
+    }
+
+    function formatTextBlocks(state, tag) {
         const range = window.getSelection().getRangeAt(0);
-        const htmlBlocks = 'div[data-post-html-source]';
-        const selector = tag === 'p' ? 'table, ' + htmlBlocks
-            : tag === 'pre' ? '.post-picture, .post-media-picture, figure, ' + htmlBlocks
-                : htmlBlocks;
-        if (!selector || !Array.from(state.body.querySelectorAll(selector)).some(node => range.intersectsNode(node))) return false;
         const blocks = new Set();
         const include = node => {
             const element = node instanceof Element ? node : node.parentElement;
-            if (element?.closest('.post-picture, .post-media-picture, figure, [data-post-html-source]')) return;
+            if (element?.closest(formattingAttachment)) return;
             const block = element?.closest('p, h1, h2, h3, h4, h5, h6, pre, td, th, li, blockquote, div');
             const quote = tag === 'p' ? element?.closest('blockquote') : null;
             if (quote && state.body.contains(quote)) blocks.add(quote);
             if (block && state.body.contains(block)) blocks.add(block);
         };
-        if (range.collapsed) include(range.startContainer);
-        else textPortionsInRange(state.body, range).forEach(({node}) => include(node));
-        // Native formatBlock over cells can duplicate whole tables; PRE across
-        // caption hosts can hang. Convert text blocks without crossing either.
+        selectedBlockContents(state.body, range, include);
+        if (!blocks.size) return false;
         retainFormattingSelection(state, markers => blocks.forEach(block => {
             if (!state.body.contains(block)) return;
             if (block.tagName.toLowerCase() === tag) return;
             if (tag === 'p' && block.tagName === 'BLOCKQUOTE') {
                 block.querySelectorAll('div[data-post-html-source]').forEach(node => state.htmlBlocks?.forget(node));
                 const fragment = document.createDocumentFragment();
-                let paragraph = null;
-                Array.from(block.childNodes).forEach(node => {
-                    if (node instanceof Text && node.length === 0) return;
-                    if ((node === markers.start || node === markers.end) && !paragraph) {
-                        fragment.append(node);
-                        return;
-                    }
-                    if (node instanceof Element && node.matches('p, div, table, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6, figure, hr')) {
-                        paragraph = null;
-                        fragment.append(node);
-                    } else {
-                        if (!paragraph) { paragraph = document.createElement('p'); fragment.append(paragraph); }
-                        paragraph.append(node);
-                    }
-                });
+                splitParagraphs(block, fragment, markers);
                 block.replaceWith(fragment);
                 return;
             }
             if (block.matches('td, th, li, blockquote, div')) {
-                let paragraph = null;
-                Array.from(block.childNodes).forEach(node => {
-                    if (node instanceof Element && node.matches('p, div, table, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6')) {
-                        paragraph = null;
-                    } else {
-                        if (!paragraph) { paragraph = document.createElement(tag); node.before(paragraph); }
-                        paragraph.append(node);
-                    }
-                });
+                wrapInlineRuns(block, tag, markers);
             } else {
                 const paragraph = document.createElement(tag);
                 Array.from(block.attributes).forEach(({name, value}) => paragraph.setAttribute(name, value));
@@ -3835,7 +3898,6 @@
                 block.replaceWith(paragraph);
             }
         }));
-        state.htmlBlocks?.prepare();
         return true;
     }
 
@@ -3856,240 +3918,138 @@
         });
     }
 
-    function withAtomicMedia(state, change) {
-        // Native block commands must not inspect or split caption editing hosts.
-        // Text tokens participate in the command in the attachment's position;
-        // restore the original live blocks before history records the change.
-        const token = window.crypto?.randomUUID?.() || `media-${Date.now()}-${Math.random()}`;
-        const selected = window.getSelection().getRangeAt(0).cloneRange();
-        const selector = '.post-picture, .post-media-picture, figure, div[data-post-html-source]';
-        const media = Array.from(state.body.querySelectorAll(selector))
-            .filter(node => (node.hasAttribute('data-post-html-source') || node.querySelector('img, audio, video'))
-                && !node.parentElement.closest(selector)
-                && selected.intersectsNode(node))
-            .map((node, index) => {
-                const slot = document.createElement('p');
-                slot.textContent = 'REGISTER_MEDIA_' + token + '_' + index;
-                node.replaceWith(slot);
-                const fallback = document.createRange();
-                fallback.setStartBefore(slot); fallback.collapse(true);
-                return {node, slot, text: slot.textContent, fallback};
-            });
-        // Dispose previews while their blocks are detached, so their forms and
-        // listeners cannot survive a native rewrite or point at a blank iframe.
-        const htmlBlocks = media.some(({node}) => node.hasAttribute('data-post-html-source'));
-        if (htmlBlocks) state.htmlBlocks?.prepare();
-        try {
-            if (media.length) selectRange(state, selected);
-            return change();
-        }
-        finally {
-            media.forEach(({node, slot, text, fallback}) => {
-                const walker = document.createTreeWalker(state.body, NodeFilter.SHOW_TEXT);
-                let match;
-                while ((match = walker.nextNode()) && !match.data.includes(text)) {}
-                const insertion = match ? document.createRange() : fallback;
-                if (match) {
-                    const offset = match.data.indexOf(text);
-                    insertion.setStart(match, offset); insertion.setEnd(match, offset + text.length);
-                    insertion.deleteContents();
-                }
-                prepareMediaInsertionRange(state.body, insertion).insertNode(node);
-                slot.remove();
-            });
-            if (htmlBlocks) state.htmlBlocks?.prepare();
-        }
-    }
-
     function formatListWithSelection(state, command) {
-        const selection = window.getSelection();
-        const range = selection.getRangeAt(0).cloneRange();
-        const blockStyle = command === 'insertOrderedList' ? 'ordered-list' : 'unordered-list';
-        const element = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-        const attachments = '.post-picture, .post-media-picture, figure, div[data-post-html-source]';
-        const containsAttachment = Array.from(state.body.querySelectorAll(attachments)).some(node => range.intersectsNode(node))
-            || element?.closest('li')?.querySelector(attachments);
-        // Native toggle-off handles a multi-block LI one paragraph at a time,
-        // leaving the attachment and trailing prose inside a residual list.
-        if (containsAttachment && contextBlockStyle(state.body, range) === blockStyle) {
+        const range = window.getSelection().getRangeAt(0);
+        const ordered = command === 'insertOrderedList';
+        if (contextBlockStyle(state.body, range) === (ordered ? 'ordered-list' : 'unordered-list')) {
             return paragraphsFromSelectedLists(state);
         }
-        const collapsed = range.collapsed;
-        const backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
-        const textPoint = (container, offset, end) => {
-            if (!(container instanceof Element)) return [container, offset];
-            const after = (end && offset > 0) || offset === container.childNodes.length;
-            const text = contextBoundaryNode(container, offset, after);
-            return text instanceof Text && !text.parentElement.closest('[contenteditable="false"]')
-                ? [text, after ? text.length : 0] : [container, offset];
-        };
-        // Select All can put endpoints beside the outer paragraphs. Insert
-        // bookmarks in their text so they do not become extra empty list items.
-        const first = textPoint(range.startContainer, range.startOffset, false);
-        const last = collapsed ? first : textPoint(range.endContainer, range.endOffset, true);
-        range.setStart(...first);
-        range.setEnd(...last);
-        const token = window.crypto?.randomUUID?.() || `list-${Date.now()}-${Math.random()}`;
-        const bookmark = (edge, end) => {
-            const marker = document.createElement('span');
-            marker.dataset.postListBookmark = token + edge;
-            // Native list commands discard empty spans and recreate text nodes.
-            // A temporary nonbreaking space keeps the bookmark through that
-            // rewrite; removing the marker removes the space before recording.
-            marker.textContent = '\u00a0';
-            const point = range.cloneRange();
-            point.collapse(!end);
-            point.insertNode(marker);
-            return marker;
-        };
-        const end = bookmark('end', true);
-        const start = bookmark('start', false);
-        const markers = () => state.body.querySelectorAll(`[data-post-list-bookmark^="${token}"]`);
-        try {
-            const marked = document.createRange();
-            marked.setStartAfter(start);
-            marked.setEndBefore(end);
-            if (collapsed) marked.collapse(true);
-            selectRange(state, marked);
-            const changed = withAtomicMedia(state, () => {
-                const result = document.execCommand(command, false);
-                // Normalize native P/list nesting before inserting block media;
-                // otherwise splitting that P would split the list around it.
-                Array.from(state.body.querySelectorAll('p')).reverse().forEach((paragraph) => {
-                    if (!paragraph.querySelector(':scope > ol, :scope > ul')) return;
-                    const replacement = document.createDocumentFragment();
-                    let prose = null;
-                    Array.from(paragraph.childNodes).forEach((node) => {
-                        if (node instanceof Text && node.length === 0) return;
-                        if (node instanceof Element && node.matches('ol, ul')) {
-                            prose = null;
-                            replacement.append(node);
-                        } else {
-                            if (!prose) {
-                                prose = paragraph.cloneNode(false);
-                                if (replacement.childNodes.length) prose.removeAttribute('id');
-                                replacement.append(prose);
-                            }
-                            prose.append(node);
-                        }
-                    });
-                    paragraph.replaceWith(replacement);
-                });
-                return result;
-            });
-            const from = state.body.querySelector(`[data-post-list-bookmark="${token}start"]`);
-            const to = state.body.querySelector(`[data-post-list-bookmark="${token}end"]`);
-            if (from && to) {
-                const selected = document.createRange();
-                selected.setStartAfter(from);
-                selected.setEndBefore(to);
-                if (collapsed) selected.collapse(true);
-                const parents = new Set(Array.from(markers(), marker => marker.parentNode));
-                markers().forEach(marker => marker.remove());
-                // Remove the text-node splits made by the bookmarks. Live
-                // ranges follow normalize(), retaining their character offsets.
-                parents.forEach(parent => parent.normalize());
-                selectRange(state, selected);
-                if (backwards && !selected.collapsed) {
-                    selection.setBaseAndExtent(selected.endContainer, selected.endOffset, selected.startContainer, selected.startOffset);
-                }
+        const tag = ordered ? 'ol' : 'ul';
+        const items = new Set();
+        const blocks = new Set();
+        const containers = new Set();
+        selectedBlockContents(state.body, range, node => {
+            const element = node instanceof Element ? node : node.parentElement;
+            const item = element.closest('li');
+            if (item && state.body.contains(item)) {
+                items.add(item);
+                return;
             }
-            return changed;
-        } finally {
-            markers().forEach(marker => marker.remove());
-            start.remove();
-            end.remove();
-        }
+            const block = element.closest(formattingAttachment) || element.closest('p, h1, h2, h3, h4, h5, h6, pre, div, td, th, blockquote, hr');
+            if (!block || !state.body.contains(block)) return;
+            if (block.matches('div, td, th, blockquote') && !block.matches(formattingAttachment)) containers.add(block);
+            else blocks.add(block);
+        });
+        if (!items.size && !blocks.size && !containers.size) return false;
+
+        retainFormattingSelection(state, markers => {
+            containers.forEach(container => {
+                wrapInlineRuns(container, 'p', markers).forEach(block => blocks.add(block));
+            });
+            splitSelectedLists(state, items, tag, markers);
+            const parents = new Set(Array.from(blocks, block => block.parentNode));
+            parents.forEach(parent => {
+                let list = null;
+                Array.from(parent.childNodes).forEach(block => {
+                    if (!blocks.has(block)) {
+                        if (list && block instanceof Text && !block.data.trim()) list.append(block);
+                        else list = null;
+                        return;
+                    }
+                    if (!list) {
+                        list = document.createElement(tag);
+                        block.before(list);
+                    }
+                    const item = document.createElement('li');
+                    list.append(item);
+                    if (block.matches(formattingAttachment + ', hr')) {
+                        if (block.hasAttribute('data-post-html-source')) state.htmlBlocks?.forget(block);
+                        item.append(block);
+                    } else {
+                        if (block.tagName === 'PRE') preservePreLineBreaks(block);
+                        item.append(...block.childNodes);
+                        block.remove();
+                    }
+                });
+            });
+        });
+        return true;
+    }
+
+    function splitParagraphs(source, target, {start, end}) {
+        let paragraph = null;
+        Array.from(source.childNodes).forEach(node => {
+            if (node instanceof Text && node.length === 0) return;
+            // A selection boundary beside a block is not an empty paragraph.
+            if ((node === start || node === end) && !paragraph) {
+                target.append(node);
+            } else if (node instanceof Element && node.matches(formattingBlock)) {
+                paragraph = null;
+                target.append(node);
+            } else {
+                if (!paragraph) {
+                    paragraph = document.createElement('p');
+                    target.append(paragraph);
+                }
+                paragraph.append(node);
+            }
+        });
+    }
+
+    function splitSelectedLists(state, items, tag, markers) {
+        if (!items.size) return;
+        // Work from the innermost list out. Each contiguous group outside
+        // the selection retains its original numbering, even in reversed lists.
+        Array.from(state.body.querySelectorAll('ol, ul')).reverse().forEach(list => {
+            if (list.localName === tag || !Array.from(list.children).some(item => items.has(item))) return;
+            list.querySelectorAll('div[data-post-html-source]').forEach(node => state.htmlBlocks?.forget(node));
+            const replacement = document.createDocumentFragment();
+            let group = null;
+            const step = list.hasAttribute('reversed') ? -1 : 1;
+            const count = Array.from(list.children).filter(node => node.tagName === 'LI').length;
+            let number = Number(list.getAttribute('start') ?? (step < 0 ? count : 1));
+            Array.from(list.childNodes).forEach(item => {
+                if (!(item instanceof HTMLLIElement)) {
+                    (group || replacement).append(item);
+                    return;
+                }
+                if (item.hasAttribute('value')) number = Number(item.getAttribute('value'));
+                const type = items.has(item) ? tag : list.localName;
+                if (!type) {
+                    group = null;
+                    if (!item.hasChildNodes()) item.append(document.createElement('br'));
+                    splitParagraphs(item, replacement, markers);
+                } else {
+                    if (group?.localName !== type) {
+                        group = type === tag ? document.createElement(type) : list.cloneNode(false);
+                        if (replacement.firstElementChild) group.removeAttribute('id');
+                        if (type === 'ol' && list.localName === 'ol') group.setAttribute('start', String(number));
+                        replacement.append(group);
+                    }
+                    group.append(item);
+                }
+                number += step;
+            });
+            list.replaceWith(replacement);
+        });
     }
 
     function paragraphsFromSelectedLists(state) {
         const range = window.getSelection().getRangeAt(0);
         const items = new Set();
-        const include = (node) => {
+        selectedBlockContents(state.body, range, node => {
             const element = node instanceof Element ? node : node.parentElement;
-            const item = element?.closest('li');
+            const item = element.closest('li');
             if (item && state.body.contains(item)) items.add(item);
-        };
-        if (range.collapsed) {
-            include(range.startContainer);
-        } else {
-            textPortionsInRange(state.body, range).forEach(({node}) => include(node));
-            state.body.querySelectorAll('li:empty, li img, li audio, li video, li br, li div[data-post-html-source]').forEach((node) => {
-                if (range.intersectsNode(node)) include(node);
-            });
-        }
-        if (items.size === 0) return false;
-        items.forEach(item => item.querySelectorAll('div[data-post-html-source]')
-            .forEach(node => state.htmlBlocks?.forget(node)));
-
-        // Mark both endpoints before moving nodes. This also preserves a caret in
-        // a partially selected item and backward selections through list splitting.
-        const selection = window.getSelection();
-        const backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
-        const start = document.createElement('span');
-        const end = document.createElement('span');
-        const endRange = range.cloneRange();
-        endRange.collapse(false);
-        endRange.insertNode(end);
-        const startRange = range.cloneRange();
-        startRange.collapse(true);
-        startRange.insertNode(start);
-        const blocks = 'P,DIV,H1,H2,H3,H4,H5,H6,OL,UL,BLOCKQUOTE,PRE,TABLE,HR'.split(',');
-        const isBlock = node => node instanceof Element && blocks.includes(node.tagName);
-        function splitParagraphs(source, target) {
-            let paragraph = null;
-            Array.from(source.childNodes).forEach((node) => {
-                if (node instanceof Text && node.length === 0) return;
-                // An endpoint beside an authored block is a position, not a
-                // new empty paragraph. Keep it beside that block until restore.
-                if ((node === start || node === end) && !paragraph) {
-                    target.append(node);
-                    return;
-                }
-                if (isBlock(node)) {
-                    paragraph = null;
-                    target.append(node);
-                } else {
-                    if (!paragraph) {
-                        paragraph = document.createElement('p');
-                        target.append(paragraph);
-                    }
-                    paragraph.append(node);
-                }
-            });
-        }
-        try {
-            // Inner lists first: converting one nested item must not unwrap its
-            // parent item or reset numbering on unselected siblings.
-            Array.from(state.body.querySelectorAll('ol, ul')).reverse().forEach((list) => {
-                if (!Array.from(list.children).some(item => items.has(item))) return;
-                const replacement = document.createDocumentFragment();
-                let group = null;
-                const step = list.hasAttribute('reversed') ? -1 : 1;
-                let number = Number(list.getAttribute('start') ?? (step < 0 ? list.children.length : 1));
-                Array.from(list.children).forEach((item) => {
-                    if (item.hasAttribute('value')) number = Number(item.getAttribute('value'));
-                    if (items.has(item)) {
-                        group = null;
-                        if (!item.hasChildNodes()) item.append(document.createElement('br'));
-                        splitParagraphs(item, replacement);
-                    } else {
-                        if (!group) {
-                            group = list.cloneNode(false);
-                            if (list.tagName === 'OL') group.setAttribute('start', String(number));
-                            replacement.append(group);
-                        }
-                        group.append(item);
-                    }
-                    number += step;
-                });
-                list.replaceWith(replacement);
-            });
+        });
+        if (!items.size) return false;
+        retainFormattingSelection(state, markers => {
+            splitSelectedLists(state, items, null, markers);
             // A selection may contain a heading outside or inside a list too.
             // Convert those blocks without native formatBlock merging neighbours.
             const markedRange = document.createRange();
-            markedRange.setStartAfter(start);
-            markedRange.setEndBefore(end);
+            markedRange.setStartAfter(markers.start);
+            markedRange.setEndBefore(markers.end);
             Array.from(state.body.querySelectorAll('h1, h2, h3, h4, h5, h6, pre, blockquote')).reverse().forEach((block) => {
                 if (!markedRange.intersectsNode(block)) return;
                 const paragraph = document.createElement('p');
@@ -4102,25 +4062,12 @@
             // Chromium can create <p><ol>…</ol></p> while editing. Do not carry
             // that invalid wrapper into the resulting paragraphs or saved HTML.
             Array.from(state.body.querySelectorAll('p')).reverse().forEach((paragraph) => {
-                if (!Array.from(paragraph.childNodes).some(isBlock)) return;
+                if (!Array.from(paragraph.children).some(node => node.matches(formattingBlock))) return;
                 const replacement = document.createDocumentFragment();
-                splitParagraphs(paragraph, replacement);
+                splitParagraphs(paragraph, replacement, markers);
                 paragraph.replaceWith(replacement);
             });
-            const selected = document.createRange();
-            selected.setStartAfter(start);
-            selected.setEndBefore(end);
-            start.remove();
-            end.remove();
-            selectRange(state, selected);
-            if (backwards && !selected.collapsed) {
-                selection.setBaseAndExtent(selected.endContainer, selected.endOffset, selected.startContainer, selected.startOffset);
-            }
-        } finally {
-            start.remove();
-            end.remove();
-            state.htmlBlocks?.prepare();
-        }
+        });
         return true;
     }
 
@@ -4392,7 +4339,7 @@
         }
         event.preventDefault();
         const empty = (block.tagName === 'PRE' ? block.textContent === '' : block.textContent.trim() === '')
-            && !block.querySelector('img, audio, video, figure, hr');
+            && !block.querySelector('img, audio, video, figure, hr, table, ul, ol, [data-post-html-source]');
         const following = block.tagName === 'PRE' ? block.nextElementSibling : null;
         if (!empty && following?.classList.contains('post-editor-body-paragraph')
             && editorBoundaryParagraphIsEmpty(following)) {
@@ -4404,7 +4351,20 @@
             return selectRange(state, range);
         }
         if (empty) {
-            runFormattingCommand(state, 'formatBlock', 'p');
+            // An empty quote has no run of text to unwrap. Keep one editable
+            // line at its position, including when it sits inside a list.
+            const replaceEmptyBlock = () => {
+                const paragraph = document.createElement('p');
+                paragraph.append(document.createElement('br'));
+                block.parentNode.insertBefore(paragraph, block);
+                block.remove();
+                const range = document.createRange();
+                range.selectNodeContents(paragraph);
+                range.collapse(true);
+                selectRange(state, range);
+            };
+            if (state.history) state.history.transact(replaceEmptyBlock);
+            else replaceEmptyBlock();
         } else {
             const range = document.createRange();
             range.setStartAfter(block);
@@ -6194,6 +6154,11 @@
             return false;
         }
 
+        if ((event.key === 'Backspace' || event.key === 'Delete') && !event.shiftKey
+            && deleteWholeBody(state, event, event.key === 'Backspace' ? 'deleteContentBackward' : 'deleteContentForward')) {
+            return true;
+        }
+
         const modifier = event.ctrlKey || event.metaKey;
         const matchesKey = (code, key) => event.code === code || event.key.toLowerCase() === key;
 
@@ -6713,10 +6678,12 @@
             event.preventDefault();
             state.history[event.inputType === 'historyUndo' ? 'undo' : 'redo']();
         } else {
+            if (!event.isComposing && /^deleteContent/u.test(event.inputType)
+                && deleteWholeBody(state, event, event.inputType)) return;
             if (/^(insert|delete)/u.test(event.inputType)) protectSelectedMediaBoundary(state.body);
             state.history?.before(event.inputType);
             if (event.cancelable && !event.isComposing && /^delete/u.test(event.inputType)) {
-                protectListSelectionDeletion(event, state);
+                protectSelectionDeletion(event, state);
             }
         }
     }, false);
@@ -6769,6 +6736,7 @@
         if (state.body.contains(event.target)) {
             state.bodyDirty = true;
             clearAiChangeMarks(state.body);
+            if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') normalizeListBreaks(state.body);
             if (normalizeMediaBodyStructure(state.body)) prepareInlineMediaCaptionEntries(state.body);
             state.htmlBlocks?.prepare();
             state.body.querySelectorAll('p.post-editor-collapsed-boundary-paragraph').forEach((paragraph) => {
