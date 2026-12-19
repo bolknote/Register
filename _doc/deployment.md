@@ -156,6 +156,16 @@ Recommended modes are:
 Do not use `0777`. Register sets safe modes after writing sensitive files, but ownership and parent
 directory traversal still depend on the hosting account.
 
+## MySQL and MariaDB connections
+
+Set `'p_connect' => true` in the existing `database` section of `config.php` to let each PHP worker
+reuse its MySQL or MariaDB connection across requests. The default is `false`. Earlier releases
+ignored this setting for MySQL, so check existing configurations when upgrading.
+
+Connections still open on first use. Allow for idle workers holding connections against the database
+account's limit. Extensions that change session settings or create temporary tables should restore
+the settings or drop those tables before the request ends.
+
 ## Upload storage quota
 
 Register limits the total size of regular files stored under `_pictures/` to 1 GiB by default. The

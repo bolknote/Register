@@ -37,10 +37,34 @@ final class LazyPdoTest extends TestCase
         self::assertTrue($pdo->isConnected());
         self::assertSame('1', $pdo->lastInsertId());
         $result = $pdo->query('SELECT value FROM test', \PDO::FETCH_COLUMN, 0);
-        self::assertInstanceOf(PDOStatement::class, $result);
+        self::assertInstanceOf(\PDOStatement::class, $result);
         self::assertSame('test', $result->fetchColumn());
         self::assertCount(1, $calls);
         self::assertCount(1, array_filter($pdo->getQueryLog(), static fn(array $entry): bool => $entry['statement'] === 'PDO connect'));
+    }
+
+    public function testPersistentConnectionProfilesEveryExecutionAndDirectQueryOnce(): void
+    {
+        $pdo = new PDO('sqlite::memory:', options: [\PDO::ATTR_PERSISTENT => true], lazy: true);
+        self::assertFalse($pdo->isConnected());
+
+        $statement = $pdo->prepare('SELECT ?');
+        self::assertInstanceOf(PDOStatement::class, $statement);
+        $statement->execute(['first']);
+        self::assertSame('first', $statement->fetchColumn());
+        $statement->closeCursor();
+        $statement->execute(['second']);
+        self::assertSame('second', $statement->fetchColumn());
+        $statement->closeCursor();
+
+        $result = $pdo->query('SELECT 42', \PDO::FETCH_COLUMN, 0);
+        self::assertInstanceOf(\PDOStatement::class, $result);
+        self::assertSame([42], $result->fetchAll());
+        self::assertSame(
+            ['PDO connect', 'SELECT ?', 'SELECT ?', 'SELECT 42'],
+            array_column($pdo->getQueryLog(), 'template'),
+        );
+        self::assertSame(4, $pdo->getQueryMetrics()['count']);
     }
 
     public function testLazyTransactionsKeepCommitAndRollbackSemantics(): void

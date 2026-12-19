@@ -161,7 +161,13 @@ class CmsExtension implements ExtensionInterface
             }
 
             return match ($db_type) {
-                'mysql' => new PDO("mysql:host=$db_host;dbname=$db_name;charset=utf8mb4", $db_username, $db_password, lazy: true),
+                'mysql' => new PDO(
+                    "mysql:host=$db_host;dbname=$db_name;charset=utf8mb4",
+                    $db_username,
+                    $db_password,
+                    [\PDO::ATTR_PERSISTENT => $p_connect],
+                    lazy: true,
+                ),
                 'sqlite' => PdoSqliteFactory::create($container->getStringParameter('root_dir') . $db_name, $p_connect, lazy: true),
                 'pgsql' => new PDO("pgsql:host=$db_host;dbname=$db_name", $db_username, $db_password, lazy: true),
                 default => throw new \RuntimeException(\sprintf('Unsupported db_type="%s"', $db_type)),

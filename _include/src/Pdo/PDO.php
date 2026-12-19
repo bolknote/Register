@@ -76,7 +76,6 @@ class PDO extends NativePdo implements StatefulServiceInterface
 
     private function configureConnection(float $startedAt): void
     {
-        parent::setAttribute(self::ATTR_STATEMENT_CLASS, [PDOStatement::class, [$this]]);
         parent::setAttribute(self::ATTR_ERRMODE, self::ERRMODE_EXCEPTION);
         $this->connected = true;
         $this->addLog('PDO connect', microtime(true) - $startedAt);
@@ -317,6 +316,8 @@ class PDO extends NativePdo implements StatefulServiceInterface
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         $this->initializeConnection();
+        // Persistent connections cannot hold a statement class tied to this request's logger.
+        $options[self::ATTR_STATEMENT_CLASS] ??= [PDOStatement::class, [$this]];
         $statement = parent::prepare($query, $options);
         if ($statement === false || $statement instanceof PDOStatement) {
             return $statement;
@@ -356,20 +357,16 @@ class PDO extends NativePdo implements StatefulServiceInterface
      * {@inheritdoc}
      */
     #[\Override]
-    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): \PDOStatement|false
     {
         $this->initializeConnection();
         $start = microtime(true);
 
-        // Here is a fix in this line.
+        // Forward only the fetch arguments the caller supplied.
         $result = parent::query(...\func_get_args());
         $this->addLog($query, microtime(true) - $start);
 
-        if ($result === false || $result instanceof PDOStatement) {
-            return $result;
-        }
-
-        throw new \LogicException('PDO returned an unexpected statement implementation.');
+        return $result;
     }
 
     /**
