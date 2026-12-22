@@ -274,7 +274,11 @@ async function apply(session, operation) {
         if (!operation.collapsed) assert.equal(after.selection.replace(/\s/gu, ''), before.selection.replace(/\s/gu, ''), 'format-changes-selection');
         else assert.equal(after.caret, before.caret, 'format-moves-caret');
     }
-    if (!before.images.length && (operation.kind === 'type' ||
+    // At a caret, a break must preserve text order, even in posts with
+    // images. Comparing saved HTML alone misses edits that already moved text.
+    if (selection.collapsed && ['enter', 'linebreak'].includes(operation.kind)) {
+        assert.equal(after.text.replace(/\s/gu, ''), before.text.replace(/\s/gu, ''), 'break-changes-unselected-text');
+    } else if (!before.images.length && (operation.kind === 'type' ||
         (!selection.collapsed && ['backspace', 'delete', 'enter', 'linebreak'].includes(operation.kind)))) {
         const inserted = operation.kind === 'type' ? operation.text : '';
         assert.equal(after.text.replace(/\s/gu, ''), (selection.prefix + inserted + selection.suffix).replace(/\s/gu, ''), 'editing-changes-unselected-text');

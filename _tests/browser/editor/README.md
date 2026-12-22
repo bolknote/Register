@@ -59,9 +59,11 @@ including when local storage is full.
 Firefox and WebKit. It generates valid articles containing Unicode text, emoji,
 RTL text, combining marks, nested lists, quotes, tables and captioned images,
 then mixes native typing/deletion/Enter, formatting, paste and caption editing.
-Oracles check preservation of text/images/selection, Unicode validity, bookmark
-cleanup, Undo/Redo and saving/reopening. HTML paste uses a controlled ClipboardEvent
-and native insertion; it does not exercise the operating system clipboard.
+Checks cover text, images, selection, Unicode validity, bookmark cleanup,
+Undo/Redo and saving/reopening. With no text selected, each Enter and Shift+Enter
+must preserve the order of non-whitespace characters, including in posts with
+images. HTML paste uses a controlled ClipboardEvent and native insertion.
+The operating system clipboard stays untouched.
 The save endpoint echoes the submitted HTML, so server sanitization is covered
 by the separate PHP end-to-end suite rather than this fuzzer.
 
@@ -76,10 +78,11 @@ calls that menu's production action handler directly. `EDITOR_FUZZ_MINIMIZE=1`
 delta-debugging reduces a replay to fewer operations. `EDITOR_FUZZ_TRACE=1` logs
 each operation; `EDITOR_FUZZ_SCREENSHOTS=1` captures before/failure screenshots.
 Seeds, operation traces, input/output HTML and reports are saved under
-`_tests/_output/editor-fuzz/`. Files in `fuzz-corpus/` are minimized reproductions
-of eight fixed failures. `node fuzz-regressions.mjs` runs them and five structural
-variants through the actual UI in all three engines (39 checks), and is included
-in `npm test` and the Quality gate.
+`_tests/_output/editor-fuzz/`. The `node fuzz-regressions.mjs` command runs
+minimized examples from `fuzz-corpus/` and additional cases through the UI
+in all three engines. These include splitting a heading before a nested list
+and typing at the resulting caret. Both `npm test` and the Quality gate run
+these regressions.
 Random fuzz campaigns remain separate and exit nonzero on an invariant failure.
 
 `npm run test:fuzz-media` exercises another seeded state machine: native image

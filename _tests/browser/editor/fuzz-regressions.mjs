@@ -79,6 +79,29 @@ export async function runFuzzRegressions(browser, origin) {
                 assert.equal(await body.locator('li > ul > li').textContent(), 'nested');
             });
     }
+    // Seed 62905318: Chromium split the list item and moved the heading
+    // suffix and caret past the nested list. Create the heading via the menu.
+    for (const tag of ['h2', 'h3', 'h4']) {
+        add('enter-in-' + tag + '-before-nested-list', '<ul><li>AB<ul><li>C</li></ul></li></ul>', [
+            {kind: 'format', format: tag, start: point('li', 1), collapsed: true},
+            {kind: 'enter', start: point(tag, 1), collapsed: true},
+            {kind: 'type', text: 'X', keepSelection: true},
+        ], async body => {
+            assert.deepEqual(await body.locator('li > ' + tag).allTextContents(), ['A', 'XB']);
+            assert.equal(await body.locator('li > ul > li').textContent(), 'C');
+            assert.equal(await body.textContent(), 'AXBC');
+        });
+    }
+    add('soft-break-in-heading-before-nested-list',
+        '<ol><li><h2><strong>AB</strong></h2><ul><li>C</li></ul></li></ol>' + picture('A'), [
+            {kind: 'linebreak', start: point('strong', 1), collapsed: true},
+            {kind: 'type', text: 'X', keepSelection: true},
+        ], async body => {
+            // WebKit can produce two headings where Chromium inserts a BR.
+            const lines = (await body.locator('h2').allInnerTexts()).join('\n');
+            assert.equal(lines, 'A\nXB');
+            assert.equal(await body.locator('ol').textContent(), 'AXBC');
+        });
     add('enter-preserves-marked-text-and-anchors',
         '<ol><li><p id="intro"><strong id="word">beforeafter</strong></p><p>next</p></li></ol>', [
             {kind: 'enter', start: point('strong', 6), collapsed: true},

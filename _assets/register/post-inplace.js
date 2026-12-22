@@ -3700,40 +3700,40 @@
         });
     }
 
-    // Chromium can split the LI instead of the paragraph and move its
-    // suffix past the item's following blocks, including nested lists.
-    function splitListParagraph(event, state) {
+    // Chromium can split the LI instead of its paragraph or heading and
+    // move the suffix past the item's following blocks, including nested lists.
+    function splitListTextBlock(event, state) {
         if (event.target !== state.body || !event.cancelable || event.defaultPrevented) return false;
         const selection = window.getSelection();
         const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
         if (!range || !rangeIsInside(state.body, range)) return false;
         const node = range.commonAncestorContainer;
-        const paragraph = (node instanceof Element ? node : node.parentElement).closest('p');
-        const item = paragraph?.closest('li, td, th, [contenteditable="false"]');
-        if (item?.tagName !== 'LI' || !state.body.contains(item) || paragraph.closest(formattingAttachment)
-            || paragraph.querySelector('img, video, audio, [contenteditable="false"]')) return false;
-        let branch = paragraph;
+        const block = (node instanceof Element ? node : node.parentElement).closest('p, h1, h2, h3, h4, h5, h6');
+        const item = block?.closest('li, td, th, [contenteditable="false"]');
+        if (item?.tagName !== 'LI' || !state.body.contains(item) || block.closest(formattingAttachment)
+            || block.querySelector('img, video, audio, [contenteditable="false"]')) return false;
+        let branch = block;
         while (branch !== item && !branch.nextElementSibling) branch = branch.parentElement;
         if (branch === item) return false;
 
         const tail = range.cloneRange();
         tail.collapse(false);
-        tail.setEnd(paragraph, paragraph.childNodes.length);
+        tail.setEnd(block, block.childNodes.length);
         if (!inlineFragmentHasContent(tail.cloneContents())) return false;
         event.preventDefault();
         state.history?.before('insertParagraph');
-        const next = paragraph.cloneNode(false);
+        const next = block.cloneNode(false);
         next.removeAttribute('id');
         next.append(tail.extractContents());
         range.deleteContents();
         // extractContents clones the ancestors of a partial text selection.
         // Keep each anchor on only one side of the split.
-        const anchors = new Set(Array.from(paragraph.querySelectorAll('[id]'), element => element.id));
+        const anchors = new Set(Array.from(block.querySelectorAll('[id]'), element => element.id));
         next.querySelectorAll('[id]').forEach(element => {
             if (anchors.has(element.id)) element.removeAttribute('id');
         });
-        if (!inlineFragmentHasContent(paragraph)) paragraph.append(document.createElement('br'));
-        paragraph.after(next);
+        if (!inlineFragmentHasContent(block)) block.append(document.createElement('br'));
+        block.after(next);
         let first = next;
         while (first.firstChild instanceof Text || first.firstChild?.matches?.(inlineFormatting)) first = first.firstChild;
         range.setStart(first, 0);
@@ -4420,7 +4420,7 @@
             return false;
         }
         const block = styledBlockAtCaretEnd(state.body, window.getSelection());
-        if (!block) return splitListParagraph(event, state);
+        if (!block) return splitListTextBlock(event, state);
         event.preventDefault();
         const empty = (block.tagName === 'PRE' ? block.textContent === '' : block.textContent.trim() === '')
             && !block.querySelector('img, audio, video, figure, hr, table, ul, ol, [data-post-html-source]');
