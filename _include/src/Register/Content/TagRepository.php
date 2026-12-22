@@ -82,6 +82,32 @@ final readonly class TagRepository
     }
 
     /**
+     * Only new names are subject to the editor's character restrictions.
+     * @param list<string> $names
+     */
+    public function canAssignNames(array $names): bool
+    {
+        $existing = null;
+        foreach ($names as $name) {
+            if (preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $name) === 1) {
+                continue;
+            }
+
+            if (preg_match('/[,;\x00-\x1f\x7f]/u', $name) !== 0) {
+                return false;
+            }
+
+            // Use the same Unicode case folding as assignment on every database.
+            $existing ??= $this->idsByName();
+            if (!isset($existing[mb_strtolower($name)])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Finds tags case-insensitively and creates the missing ones, preserving the submitted order.
      * URL allocation is serialized with editorial renames and joins an existing transaction.
      *
@@ -95,11 +121,8 @@ final readonly class TagRepository
             : $this->urlHistory->run(fn(): array => $this->createMissingNames($names));
     }
 
-    /**
-     * @param list<string> $names
-     * @return list<int>
-     */
-    private function createMissingNames(array $names): array
+    /** @return array<array-key, int> */
+    private function idsByName(): array
     {
         $existingRows = $this->dbLayer
             ->select('id, name')
@@ -112,6 +135,16 @@ final readonly class TagRepository
             $idsByName[mb_strtolower((string)$row['name'])] = (int)$row['id'];
         }
 
+        return $idsByName;
+    }
+
+    /**
+     * @param list<string> $names
+     * @return list<int>
+     */
+    private function createMissingNames(array $names): array
+    {
+        $idsByName = $this->idsByName();
         $tagIds = [];
         $used   = [];
         foreach ($names as $name) {

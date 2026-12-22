@@ -6,7 +6,7 @@
         const tagSuggestionRequests = new Map();
         let tagEditorSequence = 0;
 
-        function normalizeTags(value) {
+        function parseTags(value) {
             const tags = [];
             const used = new Set();
             for (const part of String(value).split(/[,;\n]+/u)) {
@@ -17,7 +17,7 @@
                 if (tag === '') {
                     continue;
                 }
-                if (Array.from(tag).length > 191 || !/^[\p{L}\p{N}_\- !.]+$/u.test(tag)) {
+                if (Array.from(tag).length > 191 || /[\u0000-\u001f\u007f]/u.test(tag)) {
                     return null;
                 }
                 const key = tag.toLocaleLowerCase();
@@ -30,6 +30,13 @@
                 }
             }
             return tags;
+        }
+
+        // Existing tags can contain punctuation excluded from new names.
+        function normalizeTags(value, existing) {
+            const tags = parseTags(value);
+            return tags?.every(tag => /^[\p{L}\p{N}_\- !.]+$/u.test(tag)
+                || existing?.has(tag.toLocaleLowerCase())) ? tags : null;
         }
 
         function loadTagSuggestions(url) {
@@ -61,7 +68,7 @@
                     const suggestions = [];
                     const used = new Set();
                     payload.tags.forEach((value) => {
-                        const normalized = normalizeTags(value);
+                        const normalized = parseTags(value);
                         if (!normalized || normalized.length !== 1) {
                             return;
                         }
@@ -90,7 +97,8 @@
             const input = document.createElement('input');
             const suggestionList = document.createElement('span');
             const suggestionListId = `post-tag-suggestions-${++tagEditorSequence}`;
-            let tags = normalizeTags(state.originalTags) || [];
+            let tags = parseTags(state.originalTags) || [];
+            const existing = new Set(tags.map(tag => tag.toLocaleLowerCase()));
             let originalTags = [...tags];
             let suggestions = [];
             let matches = [];
@@ -229,11 +237,11 @@
             }
 
             function add(value) {
-                const additions = normalizeTags(value);
+                const additions = normalizeTags(value, existing);
                 if (additions === null) {
                     return false;
                 }
-                const merged = normalizeTags([...tags, ...additions].join(', '));
+                const merged = normalizeTags([...tags, ...additions].join(', '), existing);
                 if (merged === null) {
                     return false;
                 }
@@ -380,6 +388,7 @@
                     return;
                 }
                 suggestions = loadedSuggestions;
+                suggestions.forEach(tag => existing.add(tag.toLocaleLowerCase()));
                 if (document.activeElement === input) {
                     renderSuggestions(true);
                 }
@@ -394,14 +403,14 @@
                 markSaved: () => { originalTags = [...tags]; },
                 snapshot: () => [...tags, input.value].filter(Boolean).join(', '),
                 restore: value => {
-                    const parsed = normalizeTags(value);
+                    const parsed = normalizeTags(value, existing);
                     tags = parsed || [];
                     input.value = parsed === null ? value : '';
                     changed();
                     render();
                 },
                 replace: (value) => {
-                    const replacements = normalizeTags(value);
+                    const replacements = normalizeTags(value, existing);
                     if (replacements === null) {
                         return false;
                     }

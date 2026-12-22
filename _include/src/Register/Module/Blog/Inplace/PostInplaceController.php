@@ -1107,7 +1107,7 @@ final readonly class PostInplaceController implements ControllerInterface
                 continue;
             }
 
-            if (mb_strlen($tag) > TagRepository::MAX_NAME_LENGTH || preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $tag) !== 1) {
+            if (mb_strlen($tag) > TagRepository::MAX_NAME_LENGTH) {
                 return null;
             }
 
@@ -1122,7 +1122,7 @@ final readonly class PostInplaceController implements ControllerInterface
             }
         }
 
-        return $tags;
+        return $this->tagRepository->canAssignNames($tags) ? $tags : null;
     }
 
     private function bodyHasProseInsideMedia(string $body): bool

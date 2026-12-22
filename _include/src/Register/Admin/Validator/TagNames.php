@@ -9,8 +9,12 @@ use Register\AdminYard\Validator\ValidatorInterface;
 use Register\Content\TagRepository;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
-final readonly class TagNamesLength implements ValidatorInterface
+final readonly class TagNames implements ValidatorInterface
 {
+    public function __construct(private TagRepository $tags)
+    {
+    }
+
     /** @return list<string> */
     #[\Override]
     public function getValidationErrors(mixed $value, TranslatorInterface $translator): array
@@ -20,13 +24,23 @@ final readonly class TagNamesLength implements ValidatorInterface
         }
 
         $length = new Optional(new Length(max: TagRepository::MAX_NAME_LENGTH));
+        $names = [];
         foreach (explode(',', $value) as $tag) {
-            $errors = $length->getValidationErrors(trim($tag), $translator);
+            $name = trim($tag);
+            if ($name === '') {
+                continue;
+            }
+
+            $errors = $length->getValidationErrors($name, $translator);
             if ($errors !== []) {
                 return $errors;
             }
+
+            $names[] = $name;
         }
 
-        return [];
+        return $this->tags->canAssignNames($names) ? [] : [
+            $translator->trans('Tags must contain only letters, numbers and spaces.'),
+        ];
     }
 }

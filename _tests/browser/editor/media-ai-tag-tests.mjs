@@ -227,6 +227,46 @@ export async function runTagPasteRegressions(browser, origin) {
     }
 }
 
+export async function runExistingTagRegressions(browser, origin) {
+    await withPage(browser, async page => {
+        const suggestions = holdRequests(page, '**/_inplace/tags');
+        const saves = holdRequests(page, '**/_inplace/post/9');
+        await Promise.all([suggestions.installed, saves.installed]);
+        await page.goto(origin + '/recovery.html');
+        const original = ['old', 'C++'];
+        const quoted = 'Серия «Белый парус»';
+        await page.locator('.post-card input[name="tags"]').first().evaluate((field, value) => {
+            field.value = value;
+        }, original.join(', '));
+        await page.getByRole('button', {name: 'Edit', exact: true}).click();
+        const input = page.locator('.post-tags-text-input');
+        const chips = page.locator('.post-tag-chip-label');
+        assert.deepEqual(await chips.allTextContents(), original, 'Keep all assigned tags before suggestions arrive');
+        await input.fill('белый');
+        await (await suggestions.next()).fulfill({json: {tags: [...original, quoted, 'Выпуск №5']}});
+        await page.getByRole('option').filter({hasText: quoted}).click();
+        assert.deepEqual(await chips.allTextContents(), [...original, quoted]);
+        await input.fill('№5');
+        await input.press('ArrowDown');
+        await input.press('Enter');
+        const expected = [...original, quoted, 'Выпуск №5'];
+        assert.deepEqual(await chips.allTextContents(), expected);
+        await input.fill('unknown++');
+        await page.getByRole('button', {name: 'Save', exact: true}).click();
+        assert.equal(saves.count, 0, 'Special characters in a stored name do not authorize a different new tag');
+        assert.equal(await input.inputValue(), 'unknown++');
+        await input.fill('');
+        await page.getByRole('button', {name: 'Save', exact: true}).click();
+        const request = await saves.next();
+        const data = await formData(request);
+        assert.equal(data.get('tags'), expected.join(', '));
+        await request.fulfill({json: {...savedPost(data), tags: expected.map((name, i) => ({name, url: '/tags/' + i}))}});
+        await page.waitForFunction(() => !document.querySelector('.post-card.is-editing'));
+        assert.deepEqual(await page.locator('.post-tag-link').allTextContents(), expected);
+    });
+    console.log('existing tags: preserve, suggest, select and save stored names with punctuation');
+}
+
 export async function runTagLengthRegressions(browser, origin) {
     for (const [name, character] of [['ASCII', 'a'], ['supplementary Unicode', '𐐀']]) {
         await withPage(browser, async page => {

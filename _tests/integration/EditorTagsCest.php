@@ -13,6 +13,61 @@ use Register\Live\LiveUpdateRepository;
 
 final class EditorTagsCest
 {
+    public function suggestedNamesWithPunctuationReuseExistingTagsOnPosts(\IntegrationTester $I): void
+    {
+        $repository = $I->grabService(TagRepository::class);
+        $names = ['Серия «Белый парус»', 'C++', 'Выпуск №5'];
+        $ids = $repository->findOrCreateIdsByNames($names);
+        [$id, $url, $values] = $this->post($I, 'Mixed, Серия «Белый парус»');
+        $I->assertSame(['Mixed', $names[0]], $this->storedPost($I, $id)['tags']);
+        $I->amOnPage('https://localhost/_inplace/tags');
+        $I->seeResponseCodeIs(200);
+
+        $suggestions = $I->grabJson();
+        $I->assertIsArray($suggestions);
+        foreach ($names as $name) {
+            $I->assertContains($name, $suggestions['tags']);
+        }
+
+        $before = $this->storedPost($I, $id);
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => 'C++, unknown++']);
+        $I->seeResponseCodeIs(422);
+        $I->assertSame($before, $this->storedPost($I, $id));
+        $I->assertNull($repository->findBySlug('unknown++'));
+
+        $tags = 'серия «белый парус», C++, Выпуск №5, c++';
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => $tags]);
+        $I->seeResponseCodeIs(200);
+
+        $contentId = ContentId::post($id);
+        $assigned = $repository->findForContent([$contentId])[(string)$contentId];
+        $I->assertSame($ids, array_column($assigned, 'id'));
+        $I->assertSame($names, array_column($assigned, 'name'));
+
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => $tags, 'body' => '<p>Updated.</p>',
+            'revision' => (string)((int)$values['revision'] + 1)]);
+        $I->seeResponseCodeIs(200);
+        $I->assertSame($names, $this->storedPost($I, $id)['tags']);
+    }
+
+    public function pageEditorCanAssignAnExistingNameWithPunctuation(\IntegrationTester $I): void
+    {
+        $I->login('admin', 'admin');
+        $db = $I->grabAdminService(DbLayer::class);
+        $repository = $I->grabAdminService(TagRepository::class);
+        $ids = $repository->findOrCreateIdsByNames(['Серия «Белый парус»', 'C++']);
+        $id = (int)$db->select('id')->from(ContentSchema::TABLE_NAME)
+            ->where("content_type = 'page'")->andWhere('parent_id IS NULL')->execute()->result();
+        $url = 'https://localhost/_admin/index.php?entity=Article&action=edit&id=' . $id;
+        $I->amOnPage($url);
+        $values = $I->grabFormValues('form[name="article-form"]');
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => 'Серия «Белый парус», C++']);
+        $I->seeResponseCodeIs(200);
+
+        $contentId = ContentId::page($id);
+        $I->assertSame($ids, array_column($repository->findForContent([$contentId])[(string)$contentId], 'id'));
+    }
+
     public function creatingAPostRejectsOversizedTagsAndAcceptsTheUnicodeBoundary(\IntegrationTester $I): void
     {
         $I->login('admin', 'admin');
@@ -136,7 +191,7 @@ final class EditorTagsCest
     }
 
     /** @return array{int, string, array<string, mixed>} */
-    private function post(\IntegrationTester $I): array
+    private function post(\IntegrationTester $I, string $tags = 'Mixed, Два'): array
     {
         $I->login('admin', 'admin');
         $I->amOnPage('https://localhost/');
@@ -144,7 +199,7 @@ final class EditorTagsCest
             'inplace_action' => 'create',
             'inplace_token' => (string)$I->grabAttributeFrom('.site-header-shell .post-create-template input[name="inplace_token"]', 'value'),
             'title' => 'Tag revision fixture', 'body' => '<p>Original post.</p>',
-            'published_at' => (string)(time() - 60), 'tags' => 'Mixed, Два',
+            'published_at' => (string)(time() - 60), 'tags' => $tags,
         ]);
         $I->seeResponseCodeIs(200);
 

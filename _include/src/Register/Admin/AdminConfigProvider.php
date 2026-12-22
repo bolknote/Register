@@ -53,7 +53,7 @@ use Register\Admin\Controller\UserController;
 use Register\Admin\Validator\IntegerRange;
 use Register\Admin\Validator\Optional;
 use Register\Admin\Validator\SecurePassword;
-use Register\Admin\Validator\TagNamesLength;
+use Register\Admin\Validator\TagNames;
 use Register\Core\Comment\Antispam\SpamMetricsRepository;
 use Register\Core\Config\BoolProxy;
 use Register\Core\Config\DynamicConfigProvider;
@@ -875,14 +875,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                     };
                 })()),
                 control: 'input',
-                validators: [
-                    new TagNamesLength(),
-                    (static function (): \Register\AdminYard\Validator\Regex {
-                        $validator          = new Regex('#^[\p{L}\p{N}_\- ,\.!]*$#u');
-                        $validator->message = 'Tags must contain only letters, numbers and spaces.';
-                        return $validator;
-                    })(),
-                ],
+                validators: [new TagNames($this->tagRepository)],
                 sortable: true,
                 useOnActions: [FieldConfig::ACTION_EDIT, FieldConfig::ACTION_LIST],
                 viewTemplate: null,
