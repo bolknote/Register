@@ -86,7 +86,7 @@ final readonly class AnalyticsMaintenanceTask implements OpportunisticMaintenanc
                 ]);
             }
 
-            $this->ingestor->ingest($batch['events']);
+            $this->ingestor->ingest($batch['events'], $batch['feeds']);
             $this->spool->removeSegment($segment);
             $completed = true;
         }

@@ -203,6 +203,9 @@ final class QueryProfilerTest extends Unit
         self::assertIsArray($record);
         self::assertSame($bootstrapCount, $record['query_count']);
         self::assertSame($bootstrapCount, $record['bootstrap_db_queries']);
+        self::assertSame(1, $record['db_connect_attempts']);
+        self::assertNull($record['db_connect_error']);
+        self::assertEqualsWithDelta($record['db_ms'], $record['db_sql_ms'] + $record['db_connect_ms'], 0.001);
         self::assertSame(9, $record['cpu_ms']);
         self::assertSame(3, $record['bootstrap_cpu_ms']);
         self::assertSame(100, $record['bootstrap_ms']);

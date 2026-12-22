@@ -13,6 +13,7 @@ use Codeception\Test\Unit;
 use Register\Core\Pdo\DbLayerSqlite;
 use Register\Core\Pdo\SchemaBuilderInterface;
 use Register\Module\Analytics\AnalyticsEvent;
+use Register\Module\Analytics\FeedRead;
 use Register\Module\Analytics\AnalyticsBlogProjector;
 use Register\Module\Analytics\AnalyticsIngestor;
 use Register\Module\Analytics\AnalyticsRepository;
@@ -22,6 +23,24 @@ use Symfony\Component\Cache\Adapter\NullAdapter;
 
 final class AnalyticsIngestorTest extends Unit
 {
+    public function testReplayingFeedReadsKeepsDailySubscriberWeightsWithoutCreatingBrowserEvents(): void
+    {
+        $pdo = new \PDO('sqlite::memory:');
+        $db = new DbLayerSqlite($pdo);
+        $this->createLegacyStorage($db);
+        $ingestor = new AnalyticsIngestor($pdo, $db, new AnalyticsRepository($db),
+            new AnalyticsReportCache(new NullAdapter()), new AnalyticsBlogProjector($db));
+        $reads = [
+            new FeedRead('2026-08-30', 'feed:news', str_repeat('a', 64), 38),
+            new FeedRead('2026-08-30', 'feed:news', str_repeat('b', 64), 1),
+            new FeedRead('2026-08-30', 'feed:news', str_repeat('a', 64), 45),
+        ];
+        $ingestor->ingest([], $reads);
+        $ingestor->ingest([], $reads);
+        self::assertSame([['day' => '2026-08-30', 'hits' => 2, 'unique_count' => 39]],
+            $db->select('day, hits, unique_count')->from('register_analytics_daily')->execute()->fetchAssocAll());
+    }
+
     public function testBuildsIdempotentSessionsAndRollupsInOneBatch(): void
     {
         $pdo     = new \PDO('sqlite::memory:');

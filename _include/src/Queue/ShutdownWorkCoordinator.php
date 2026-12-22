@@ -12,6 +12,7 @@ namespace Register\Core\Queue;
 use Psr\Log\LoggerInterface;
 use Register\Core\Monitoring\RequestPerformanceMonitor;
 use Register\Core\Monitoring\RequestQueryProfiler;
+use Register\Core\Pdo\PDO;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -89,7 +90,7 @@ final class ShutdownWorkCoordinator
             return;
         }
 
-        if ($response?->isNotFound() === true) {
+        if ($response?->isNotFound() === true || ($this->pdo instanceof PDO && $this->pdo->isUnavailable())) {
             $this->suppressBackgroundWork();
         }
 

@@ -83,10 +83,15 @@ final class RequestQueryProfiler implements StatefulServiceInterface
                 $statusCode = 200;
             }
 
-            $metrics = $this->pdo->getQueryMetrics();
+            $connection = $this->pdo->connectionMetrics();
             $bootstrapSeconds = array_sum(array_column($this->bootstrapQueries, 'time'));
-            $metrics['count'] += count($this->bootstrapQueries);
-            $metrics['total_seconds'] += $bootstrapSeconds;
+            $sqlSeconds = 0.0;
+            foreach ($queryLog as $query) {
+                if ($query['statement'] !== 'PDO connect') {
+                    $sqlSeconds += $query['time'];
+                }
+            }
+
             $requestContext = $this->requestContext($server, $request, $response, (int)$finishedAt);
 
             $this->log->append([
@@ -96,9 +101,11 @@ final class RequestQueryProfiler implements StatefulServiceInterface
                 'path' => mb_substr($path, 0, 500),
                 'status' => $statusCode,
                 'duration_ms' => round(max(0.0, $finishedAt - $this->requestStartedAt) * 1000.0, 1),
-                'db_ms' => round($metrics['total_seconds'] * 1000.0, 3),
-                'query_count' => $metrics['count'],
-                'truncated_queries' => max(0, $metrics['count'] - count($queries)),
+                'db_ms' => round($sqlSeconds * 1000.0 + $connection['db_connect_ms'], 3),
+                ...$connection,
+                'db_sql_ms' => round($sqlSeconds * 1000.0, 3),
+                'query_count' => count($queryLog),
+                'truncated_queries' => max(0, count($queryLog) - count($queries)),
                 'peak_memory_bytes' => memory_get_peak_usage(true),
                 'db_connected' => $this->pdo->isConnected(),
                 'bootstrap_db_queries' => count($this->bootstrapQueries),

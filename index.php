@@ -52,6 +52,24 @@ if ($registerEarlyContext !== null) {
     $registerEarlyContext['lock']->release();
 }
 
+$GLOBALS['registerDatabaseFallback'] = static function () use ($registerEarlyContext, $registerEarlyServer): bool {
+    if ($registerEarlyContext === null || $registerEarlyContext['transform'] !== null
+        || $registerEarlyContext['server'] !== $registerEarlyServer || session_status() === PHP_SESSION_ACTIVE) {
+        return false;
+    }
+
+    foreach (headers_list() as $header) {
+        if (str_starts_with(strtolower($header), 'set-cookie:')) {
+            return false;
+        }
+    }
+
+    $request = $GLOBALS['request'] ?? null;
+    $record = $request instanceof Request && $request->attributes->has(EarlyPageCache::CONTENT_ATTRIBUTE)
+        ? null : $registerEarlyContext['record'];
+    return $registerEarlyContext['cache']->serve($registerEarlyServer, $record, databaseUnavailable: true);
+};
+
 $app = require __DIR__ . '/_include/common.php';
 $shutdownCoordinator = $app->container->get(ShutdownWorkCoordinator::class);
 try {
@@ -125,7 +143,8 @@ if ($registerEarlyPageCache instanceof EarlyPageCache && in_array($response->get
     && !$app->container->get(PDO::class)->inTransaction()
 ) {
     $deadline = $response->headers->get(EarlyPageCache::DEADLINE_HEADER);
-    $publicDeadline = $app->container->get(\Register\Module\Blog\Model\BlogPageCache::class)->responseDeadline();
+    $pageCache = $app->container->get(\Register\Module\Blog\Model\BlogPageCache::class);
+    $publicDeadline = $pageCache->responseDeadline();
     $formSnapshot = $request->attributes->get(CommentFormCacheSnapshot::ATTRIBUTE);
     $publicResponse = $formSnapshot instanceof CommentFormCacheSnapshot ? $formSnapshot->publicResponse($response) : $response;
     $authSnapshot = $request->attributes->get(PublicAuthPageSnapshot::ATTRIBUTE);
@@ -156,12 +175,14 @@ if ($registerEarlyPageCache instanceof EarlyPageCache && in_array($response->get
         dependencies: $request->attributes->get(EarlyPageCache::DEPENDENCIES_ATTRIBUTE, []),
         feedChannel: $request->attributes->get(EarlyPageCache::FEED_ATTRIBUTE),
         nonce: $trustedInlineElementNum > 0 ? $scriptNonce : null,
+        refreshAt: $pageCache->refreshAt(),
     );
     $response->headers->set('X-Register-Early-Cache', $registerEarlyPageCache->decision());
 }
 
 $registerFeedChannel = $request->attributes->get(EarlyPageCache::FEED_ATTRIBUTE);
 if ($registerEarlyPageCache instanceof EarlyPageCache && is_string($registerFeedChannel)
+    && !$request->attributes->getBoolean('_register_feed_read_failed')
     && in_array($response->getStatusCode(), [200, 304], true) && !$app->container->get(PDO::class)->inTransaction()) {
     $registerEarlyPageCache->recordFeedRead($registerEarlyServer, $registerFeedChannel);
 }

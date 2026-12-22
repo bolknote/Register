@@ -23,6 +23,7 @@ final readonly class CachedBlogResponse
         private ?string $dependencyVersion,
         private ?string $dependencyScope,
         private ?int    $validUntil,
+        private ?int    $refreshAt,
     ) {
     }
 
@@ -31,6 +32,7 @@ final readonly class CachedBlogResponse
         ?string $dependencyVersion = null,
         ?int $validUntil = null,
         ?string $dependencyScope = null,
+        ?int $refreshAt = null,
     ): ?self
     {
         $content = $response->getContent();
@@ -48,6 +50,7 @@ final readonly class CachedBlogResponse
             $dependencyVersion,
             $dependencyScope,
             $validUntil,
+            $refreshAt,
         );
     }
 
@@ -63,7 +66,14 @@ final readonly class CachedBlogResponse
 
     public function isFreshAt(int $timestamp): bool
     {
-        return $this->validUntil === null || $timestamp < $this->validUntil;
+        return ($this->validUntil === null || $timestamp < $this->validUntil)
+            && $timestamp < ($this->refreshAt() ?? PHP_INT_MAX);
+    }
+
+    public function refreshAt(): ?int
+    {
+        // Existing serialized responses only carry their stricter validUntil.
+        return $this->refreshAt ?? null;
     }
 
     public function toResponse(): Response

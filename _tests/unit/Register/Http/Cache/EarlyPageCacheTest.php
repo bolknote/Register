@@ -57,6 +57,83 @@ final class EarlyPageCacheTest extends TestCase
         self::assertNotNull($nextRequest->lookup($unrelated));
     }
 
+    public function testDatabaseFallbackHasABoundedGracePeriodOnlyForTheStorageTtl(): void
+    {
+        $server = $this->request();
+        $cache = $this->cache();
+        $now = time();
+        $expiry = $now + 86_400;
+        self::assertTrue($cache->store($server, $this->headers(), 'ready', now: $now));
+        self::assertNull($cache->lookup($server, $expiry));
+        $cache->collect($expiry);
+        $hit = $cache->lookup($server, $expiry + 299, databaseUnavailable: true);
+        self::assertNotNull($hit);
+        self::assertSame('ready', $hit['body']);
+        self::assertSame(['fallback'], $hit['headers']['x-register-early-cache']);
+        self::assertSame(['private, no-store'], $hit['headers']['cache-control']);
+        self::assertNull($cache->lookup($server, $expiry + 300, databaseUnavailable: true));
+
+        self::assertTrue($cache->store($server, $this->headers(), 'collection',
+            validUntil: $now + 60, now: $now, refreshAt: $now + 30));
+        self::assertNull($cache->lookup($server, $now + 30));
+        self::assertNotNull($cache->lookup($server, $now + 59, databaseUnavailable: true));
+        self::assertNull($cache->lookup($server, $now + 60, databaseUnavailable: true));
+
+        foreach ([$now + 15, $expiry, $expiry + 15] as $deadline) {
+            self::assertTrue($cache->store($server, $this->headers(), 'scheduled', validUntil: $deadline, now: $now));
+            self::assertNotNull($cache->lookup($server, $deadline - 1, databaseUnavailable: true));
+            self::assertNull($cache->lookup($server, $deadline, databaseUnavailable: true));
+        }
+    }
+
+    public function testDatabaseFallbackCanOmitAMissingCounterWithoutServingItsOldGzipCopy(): void
+    {
+        $cache = $this->cache();
+        $now = time();
+        self::assertTrue($cache->store($this->request(), $this->headers(), 'Article<span>77</span>', [
+            'post:7' => ['html' => '<span>77</span>', 'count' => 77],
+        ], now: $now));
+        self::assertTrue(unlink($this->directory . '/cache/early-pages-v1/views/' . hash('sha256', 'post:7') . '.json'));
+        self::assertNull($cache->lookup($this->request(), $now));
+
+        $stale = $now + 86_401;
+        $hit = $cache->lookup($this->request(), $stale, databaseUnavailable: true);
+        self::assertSame('Article', $hit['body'] ?? null);
+        if (function_exists('gzencode')) {
+            $hit = $cache->lookup($this->request(['HTTP_ACCEPT_ENCODING' => 'gzip']), $stale, databaseUnavailable: true);
+            self::assertNotNull($hit);
+            self::assertSame('Article', gzdecode($hit['body']));
+        }
+    }
+
+    public function testNoFallbackForPrivateRequestsChangedContentOrFeeds(): void
+    {
+        $cache = $this->cache();
+        $now = time();
+        $stale = $now + 86_401;
+        $server = $this->request();
+        $dependency = 'recommendations:example';
+        self::assertTrue($cache->store($server, $this->headers(), 'old', now: $now,
+            dependencies: [$dependency => $cache->dependencyVersion($dependency)]));
+        foreach ([
+            ['REQUEST_METHOD' => 'POST'], ['HTTP_AUTHORIZATION' => 'Basic x'],
+            ['HTTP_COOKIE' => 'session=private'], ['HTTP_CACHE_CONTROL' => 'no-cache'],
+            ['HTTP_X_REGISTER_NAVIGATION' => 'partial'], ['REQUEST_URI' => '/example?preview=1'],
+        ] as $override) {
+            self::assertNull($cache->lookup($this->request($override), $stale, databaseUnavailable: true));
+        }
+
+        self::assertNotNull($cache->lookup($this->request(['REQUEST_METHOD' => 'HEAD']), $stale, databaseUnavailable: true));
+        $cache->invalidateDependency($dependency);
+        self::assertNull($cache->lookup($server, $stale, databaseUnavailable: true));
+        $headers = array_replace($this->headers(), ['content-type' => ['application/rss+xml']]);
+        self::assertTrue($cache->store($server, $headers, '<rss/>', now: $now));
+        self::assertNull($cache->lookup($server, $now, databaseUnavailable: true));
+        self::assertTrue($cache->store($server, $this->headers(), 'new', now: $now));
+        $cache->invalidate();
+        self::assertNull($cache->lookup($server, $stale, databaseUnavailable: true));
+    }
+
     public function testFeedsKeepTheirValidatorsMimeTypeAndFreshnessButArbitraryJsonIsNotShared(): void
     {
         $now = time();

@@ -27,6 +27,8 @@ final class EarlyPageCache
 
     private const int MAX_AGE = 86_400;
 
+    private const int STALE_IF_ERROR_SECONDS = 300;
+
     private const string NONCE_MARKER = 'register-csp-template-37f69d18d4a2';
 
     // 256 hash buckets cap public snapshots at 256 MiB and 8192 files.
@@ -236,7 +238,7 @@ final class EarlyPageCache
      * @param (\Closure(string):string)|null $transformBody
      * @return array{status:int,headers:array<string,list<string>>,body:string,content_id:?string,feed_channel:?string}|null
      */
-    public function lookup(array $server, ?int $now = null, ?\Closure $transformBody = null): ?array
+    public function lookup(array $server, ?int $now = null, ?\Closure $transformBody = null, bool $databaseUnavailable = false): ?array
     {
         if ($this->disabled || $this->unavailable || !self::accepts($server, $this->ignoreForwardingHeaders, $this->publicCookies) || is_file($this->applicationRoot . '/.register-maintenance.json')) {
             return null;
@@ -248,7 +250,8 @@ final class EarlyPageCache
             if ($entry === null || ($entry['format'] ?? null) !== self::FORMAT
                 || ($entry['generation'] ?? null) !== $this->epoch()
                 || ($entry['fingerprint'] ?? null) !== $this->fingerprint()
-                || !is_int($entry['expires'] ?? null) || $entry['expires'] <= $now
+                || !is_int($entry['expires'] ?? null)
+                || ($databaseUnavailable ? !$this->canRescue($server, $entry, $now) : $entry['expires'] <= $now)
                 || !is_string($entry['body'] ?? null) || !is_array($entry['headers'] ?? null)
                 || !$this->validHeaders($entry['headers'])
                 || !is_array($entry['views'] ?? null)
@@ -272,8 +275,16 @@ final class EarlyPageCache
             foreach ($entry['views'] as $id => $hash) {
                 $view = $this->read($this->viewPath((string)$id));
                 if ($view === null || !is_string($view['html'] ?? null)
+                    || ($view['generation'] ?? null) !== $entry['generation']
                     || ($view['fingerprint'] ?? null) !== $entry['fingerprint']) {
-                    return null;
+                    if (!$databaseUnavailable) {
+                        return null;
+                    }
+
+                    // The stored gzip includes the original counter. Recompress without it.
+                    $changed = true;
+                    $body = str_replace($this->viewMarker((string)$id), '', $body);
+                    continue;
                 }
 
                 $changed = $changed || hash('sha256', $view['html']) !== $hash;
@@ -305,7 +316,12 @@ final class EarlyPageCache
             }
 
             $headers['x-register-page-cache'] = ['hit'];
-            $headers['x-register-early-cache'] = ['hit'];
+            $headers['x-register-early-cache'] = [$databaseUnavailable ? 'fallback' : 'hit'];
+            if ($databaseUnavailable) {
+                $headers['cache-control'] = ['private, no-store'];
+                unset($headers['x-register-offline-cache']);
+            }
+
             $headers['vary'] = array_values(array_unique([...($headers['vary'] ?? []), 'Accept-Encoding']));
             // HTML may contain counters or expanded form fields. Feeds retain
             // their original validator, including on the first cached request.
@@ -330,7 +346,7 @@ final class EarlyPageCache
 
             $validator = (string)($server['HTTP_IF_NONE_MATCH'] ?? '');
             $etag = $headers['etag'][0] ?? '';
-            if (!$nonceTemplate && $status === 200 && $validator !== '' && ($validator === '*' || in_array(
+            if (!$databaseUnavailable && !$nonceTemplate && $status === 200 && $validator !== '' && ($validator === '*' || in_array(
                 preg_replace('/^W\//', '', $etag),
                 array_map(static fn(string $tag): string => preg_replace('/^W\//', '', trim($tag)) ?? '', explode(',', $validator)),
                 true,
@@ -370,19 +386,35 @@ final class EarlyPageCache
         }
     }
 
-    /** @param array<string, mixed> $server */
-    public function serve(array $server, ?\Closure $beforeSend = null, ?\Closure $transformBody = null): bool
+    /**
+     * Only the storage TTL may be exceeded. A semantic deadline (publication, a
+     * closing form, etc.) is absolute, even when MySQL cannot be reached.
+     * @param array<string, mixed> $server
+     * @param array<string, mixed> $entry
+     */
+    private function canRescue(array $server, array $entry, int $now): bool
     {
-        if ($this->requiresEngine()) {
+        return ($server['HTTP_COOKIE'] ?? '') === ''
+            && in_array($server['REGISTER_EARLY_VARIANT'] ?? 'reader', ['reader', 'crawler', 'prefetch'], true)
+            && ($entry['status'] ?? null) === 200
+            && is_int($entry['fallback_until'] ?? null) && $entry['fallback_until'] > $now
+            && $entry['fallback_until'] <= $entry['expires'] + self::STALE_IF_ERROR_SECONDS
+            && str_starts_with(strtolower($entry['headers']['content-type'][0] ?? ''), 'text/html');
+    }
+
+    /** @param array<string, mixed> $server */
+    public function serve(array $server, ?\Closure $beforeSend = null, ?\Closure $transformBody = null, bool $databaseUnavailable = false): bool
+    {
+        if (!$databaseUnavailable && $this->requiresEngine()) {
             return false;
         }
 
-        $hit = $this->lookup($server, transformBody: $transformBody);
+        $hit = $this->lookup($server, transformBody: $transformBody, databaseUnavailable: $databaseUnavailable);
         if ($hit === null || headers_sent()) {
             return false;
         }
 
-        if ($beforeSend !== null && !$beforeSend($hit)) {
+        if ($beforeSend !== null && !$beforeSend($hit) && !$databaseUnavailable) {
             return false;
         }
 
@@ -458,7 +490,7 @@ final class EarlyPageCache
      * @param array<string, array{html:string,count:int}> $views
      * @param array<string,string> $dependencies Versions captured before rendering their dependent content.
      */
-    public function store(array $server, array $headers, string $body, array $views = [], ?string $contentId = null, ?int $validUntil = null, ?int $now = null, int $statusCode = 200, array $dependencies = [], ?string $feedChannel = null, ?string $nonce = null): bool
+    public function store(array $server, array $headers, string $body, array $views = [], ?string $contentId = null, ?int $validUntil = null, ?int $now = null, int $statusCode = 200, array $dependencies = [], ?string $feedChannel = null, ?string $nonce = null, ?int $refreshAt = null): bool
     {
         $headers = $this->normalizeHeaders($headers);
         $requestBypass = self::requestBypassReason($server, $this->ignoreForwardingHeaders, $this->publicCookies);
@@ -499,7 +531,7 @@ final class EarlyPageCache
 
         try {
             $now ??= time();
-            $expires = min($now + self::MAX_AGE, $validUntil ?? PHP_INT_MAX);
+            $expires = min($now + self::MAX_AGE, $validUntil ?? PHP_INT_MAX, $refreshAt ?? PHP_INT_MAX);
             if ($expires <= $now) {
                 $this->decision = 'bypass-expired';
                 return false;
@@ -532,7 +564,11 @@ final class EarlyPageCache
             }
 
             $packed = function_exists('gzencode') ? gzencode($body, 3) : false;
+            $fallbackUntil = $html && $statusCode === 200
+                ? min($expires + self::STALE_IF_ERROR_SECONDS, $validUntil ?? PHP_INT_MAX)
+                : $expires;
             $entry = ['format' => self::FORMAT, 'status' => $statusCode, 'generation' => $epoch, 'fingerprint' => $this->fingerprint(),
+                'fallback_until' => $fallbackUntil,
                 'dependencies' => $dependencies, 'stored_at' => $now - $age, 'feed_channel' => $feedChannel, 'nonce_template' => $nonceTemplate,
                 'expires' => $expires, 'headers' => $headers, 'body' => base64_encode(is_string($packed) ? $packed : $body),
                 'body_compression' => is_string($packed) ? 'gzip' : '',
@@ -744,6 +780,23 @@ final class EarlyPageCache
         }
     }
 
+    public function lastViewCount(string $contentId): ?int
+    {
+        if ($this->disabled || $this->unavailable) {
+            return null;
+        }
+
+        try {
+            $view = $this->read($this->viewPath($contentId));
+            return $view !== null && ($view['fingerprint'] ?? null) === $this->fingerprint()
+                && $this->generation !== null && ($view['generation'] ?? null) === $this->generation
+                && $this->generation === $this->epoch()
+                && is_int($view['count'] ?? null) && $view['count'] >= 0 ? $view['count'] : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     /** @param array<string, mixed> $server */
     private function path(array $server): string
     {
@@ -760,7 +813,7 @@ final class EarlyPageCache
     {
         // Keep the small maintenance header first so trimming never has to read HTML.
         $entry = ['metadata' => array_intersect_key($entry, array_flip([
-            'format', 'generation', 'fingerprint', 'expires',
+            'format', 'generation', 'fingerprint', 'expires', 'fallback_until',
         ]))] + $entry;
         $bytes = strlen(json_encode($entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
         if ($bytes > self::MAX_BUCKET_BYTES) {
@@ -872,7 +925,7 @@ final class EarlyPageCache
             $entry = $count >= self::MAX_BUCKET_ENTRIES || $bytes + $size > self::MAX_BUCKET_BYTES ? null : $this->snapshotMetadata($path);
             if ($entry === null || ($entry['format'] ?? null) !== self::FORMAT
                 || ($entry['generation'] ?? null) !== $epoch || ($entry['fingerprint'] ?? null) !== $fingerprint
-                || !is_int($entry['expires'] ?? null) || $entry['expires'] <= $now) {
+                || !is_int($entry['expires'] ?? null) || ($entry['fallback_until'] ?? $entry['expires']) <= $now) {
                 if (!self::withoutWarnings(static fn(): bool => unlink($path))) {
                     return false;
                 }

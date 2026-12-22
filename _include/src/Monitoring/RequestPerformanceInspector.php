@@ -87,8 +87,9 @@ final readonly class RequestPerformanceInspector
                     $duration = $this->number($row['duration_ms'] ?? null);
                     $database = $this->number($row['db_ms'] ?? null);
                     $slowestQuery = $this->number($row['db_slowest_ms'] ?? 0);
-                    if ($timestamp === false || $duration === null || $database === null || $slowestQuery === null
-                        || !RequestPerformanceMonitor::exceedsThresholds($duration, $database, $slowestQuery)
+                    $connect = $this->number($row['db_connect_ms'] ?? 0);
+                    if ($timestamp === false || $duration === null || $database === null || $slowestQuery === null || $connect === null
+                        || !RequestPerformanceMonitor::exceedsThresholds($duration, $database, max($slowestQuery, $connect))
                     ) {
                         continue;
                     }

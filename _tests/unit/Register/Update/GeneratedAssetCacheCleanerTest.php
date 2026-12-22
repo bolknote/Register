@@ -164,7 +164,7 @@ final class GeneratedAssetCacheCleanerTest extends Unit
         }
 
         foreach ($analytics->sealedSegments() as $path) {
-            self::assertEquals(['events' => [$event], 'invalid' => 0], $analytics->readSegment($path));
+            self::assertEquals(['events' => [$event], 'feeds' => [], 'invalid' => 0], $analytics->readSegment($path));
         }
     }
 }

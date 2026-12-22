@@ -34,7 +34,7 @@ final readonly class AnalyticsSpool
         $this->directory = rtrim($directory, '/\\') . DIRECTORY_SEPARATOR;
     }
 
-    /** @param list<AnalyticsEvent> $events */
+    /** @param list<AnalyticsEvent|FeedRead> $events */
     public function append(array $events, ?int $now = null): void
     {
         if ($events === []) {
@@ -50,7 +50,7 @@ final readonly class AnalyticsSpool
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
             ) . "\n";
             // Preserve per-session ordering across independently drained shards.
-            $byShard[$this->shard($event->sessionKey)][] = $line;
+            $byShard[$this->shard($event instanceof FeedRead ? $event->fingerprint : $event->sessionKey)][] = $line;
         }
 
         foreach ($byShard as $shard => $lines) {
@@ -124,7 +124,7 @@ final readonly class AnalyticsSpool
         return array_slice($segments, 0, $limit);
     }
 
-    /** @return array{events: list<AnalyticsEvent>, invalid: int} */
+    /** @return array{events: list<AnalyticsEvent>, feeds: list<FeedRead>, invalid: int} */
     public function readSegment(string $path): array
     {
         $this->assertSegmentPath($path);
@@ -134,6 +134,7 @@ final readonly class AnalyticsSpool
         }
 
         $events  = [];
+        $feeds   = [];
         $invalid = 0;
         try {
             while (($line = fgets($handle)) !== false) {
@@ -148,7 +149,11 @@ final readonly class AnalyticsSpool
                         throw new \UnexpectedValueException('Analytics spool line must contain an object.');
                     }
 
-                    $events[] = AnalyticsEvent::fromArray($data);
+                    if (($data['type'] ?? null) === 'feed_read') {
+                        $feeds[] = FeedRead::fromArray($data);
+                    } else {
+                        $events[] = AnalyticsEvent::fromArray($data);
+                    }
                 } catch (\JsonException | \InvalidArgumentException | \UnexpectedValueException) {
                     ++$invalid;
                 }
@@ -161,7 +166,7 @@ final readonly class AnalyticsSpool
             fclose($handle);
         }
 
-        return ['events' => $events, 'invalid' => $invalid];
+        return ['events' => $events, 'feeds' => $feeds, 'invalid' => $invalid];
     }
 
     public function removeSegment(string $path): void

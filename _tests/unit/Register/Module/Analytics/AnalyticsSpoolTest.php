@@ -12,6 +12,7 @@ namespace unit\Register\Module\Analytics;
 use Codeception\Test\Unit;
 use Register\Module\Analytics\AnalyticsEvent;
 use Register\Module\Analytics\AnalyticsSpool;
+use Register\Module\Analytics\FeedRead;
 use Symfony\Component\Filesystem\Filesystem;
 
 final class AnalyticsSpoolTest extends Unit
@@ -53,6 +54,18 @@ final class AnalyticsSpoolTest extends Unit
 
         $spool->removeSegment($segments[0]);
         self::assertFalse($spool->hasDueWork($now));
+    }
+
+    public function testFeedAndPageRecordsCanShareOneSegmentWithoutAcceptingMalformedRows(): void
+    {
+        $spool = new AnalyticsSpool($this->directory, minimumSegmentAge: 0, shards: 1);
+        $event = $this->event(str_repeat('b', 32), 1788100000);
+        $feed = new FeedRead('2026-08-30', 'feed:test', str_repeat('c', 64), 34);
+        $spool->append([$feed, $event]);
+        self::assertSame(1, $spool->sealDue(time() + 1));
+        $path = $spool->sealedSegments()[0];
+        file_put_contents($path, '{"type":"feed_read","channel":"page"}' . "\n", FILE_APPEND);
+        self::assertEquals(['events' => [$event], 'feeds' => [$feed], 'invalid' => 1], $spool->readSegment($path));
     }
 
     public function testFullSpoolLeavesTheActiveShardIntactUntilSpaceIsAvailable(): void

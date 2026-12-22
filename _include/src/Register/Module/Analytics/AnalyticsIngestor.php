@@ -38,11 +38,12 @@ final readonly class AnalyticsIngestor
 
     /**
      * @param list<AnalyticsEvent> $events
-     * @return int Number of previously unseen events committed.
+     * @param list<FeedRead> $feeds
+     * @return int Number of previously unseen browser events committed.
      */
-    public function ingest(array $events): int
+    public function ingest(array $events, array $feeds = []): int
     {
-        if ($events === []) {
+        if ($events === [] && $feeds === []) {
             return 0;
         }
 
@@ -78,6 +79,10 @@ final readonly class AnalyticsIngestor
         }
 
         try {
+            foreach ($feeds as $read) {
+                $read->record($this->legacyRepository);
+            }
+
             foreach ($events as $event) {
                 if (!$this->insertEvent($event)) {
                     continue;
@@ -137,10 +142,10 @@ final readonly class AnalyticsIngestor
                 );
             }
 
-            $this->invalidateReportCache($inserted);
+            $this->invalidateReportCache($inserted + count($feeds));
             if ($ownsTransaction) {
                 $this->pdo->commit();
-                if (!$this->pdo instanceof RegisterPdo && $inserted > 0) {
+                if (!$this->pdo instanceof RegisterPdo && ($inserted > 0 || $feeds !== [])) {
                     // Native PDO has no after-commit callback support. Runtime connections use
                     // RegisterPdo, but unit embedders still receive the same post-COMMIT guarantee.
                     $this->reportCache->clear();

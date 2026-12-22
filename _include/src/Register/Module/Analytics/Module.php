@@ -51,6 +51,8 @@ class Module implements ContainerModuleInterface, ContainerAwareListenerModuleIn
             $container->get(RssReaderParser::class),
             $container->get(DynamicConfigProvider::class)->getStringProxy(Manifest::SALT_CONFIG_KEY),
             $container->get(VisitorIdentityManager::class),
+            $container->get(AnalyticsSpool::class),
+            $container->get(LoggerInterface::class),
         ));
         $container->set(AnalyticsEventNormalizer::class, static fn(Container $container): AnalyticsEventNormalizer => new AnalyticsEventNormalizer(
             $container->get(DynamicConfigProvider::class)->getStringProxy(Manifest::SALT_CONFIG_KEY),

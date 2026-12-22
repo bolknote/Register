@@ -15,8 +15,12 @@ use Register\Content\ContentSchema;
 use Register\Content\ContentType;
 use Register\Content\TagRepository;
 use Register\Core\Controller\Rss\FeedSettings;
+use Register\Core\Queue\QueueExecutionBudget;
+use Register\Module\Analytics\AnalyticsMaintenanceTask;
 use Register\Module\Analytics\AnalyticsRecorder;
+use Register\Module\Analytics\AnalyticsSpool;
 use Register\Core\Pdo\DbLayer;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Response;
 
 final class ContentRssCest
@@ -38,6 +42,10 @@ final class ContentRssCest
 
     public function publishesTheConfiguredNumberOfPostsAndRecordsTheBlogFeed(\IntegrationTester $I): void
     {
+        /** @var AnalyticsSpool $spool */
+        $spool = $I->grabService(AnalyticsSpool::class);
+        (new Filesystem())->remove($spool->directory());
+
         $I->setConfigValue(FeedSettings::ITEM_LIMIT_CONFIG_KEY, '3');
         /** @var DbLayer $dbLayer */
         $dbLayer = $I->grabService(DbLayer::class);
@@ -123,6 +131,9 @@ final class ContentRssCest
         $I->assertStringContainsString('RSS &amp; post 4', $updatedXml);
         $I->assertNotSame($etag, $I->grabHttpHeader('ETag'));
 
+        /** @var AnalyticsMaintenanceTask $maintenance */
+        $maintenance = $I->grabService(AnalyticsMaintenanceTask::class);
+        $I->assertTrue($maintenance->runIfDue(time() + 60, new QueueExecutionBudget(2.0)));
         $channel = $dbLayer
             ->select('channel')
             ->from('register_analytics_daily')

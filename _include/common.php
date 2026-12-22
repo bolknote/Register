@@ -18,6 +18,7 @@ use Register\Core\Logger\Logger;
 use Register\Core\Monitoring\FailureDiagnostics;
 use Register\Core\Monitoring\IncidentLogger;
 use Register\Core\Monitoring\QueryProfilerLog;
+use Register\Core\Pdo\ConnectionUnavailable;
 use Register\Module\BaseModuleRegistry;
 use Register\RegisterKernel;
 use Register\Schema\SchemaManager;
@@ -90,6 +91,28 @@ $registerIncidentLogger = new IncidentLogger(
     $registerFailureDiagnostics,
 );
 $errorHandler->setDefaultLogger($registerIncidentLogger);
+if (!in_array(PHP_SAPI, ['cli', 'phpdbg', 'embed'], true)) {
+    // Keep Symfony's exception logging (including incident IDs) and its default
+    // renderer for unrelated exceptions. Only the public entry point supplies a fallback.
+    $errorHandler->setExceptionHandler(static function (Throwable $failure): void {
+        if (!$failure instanceof ConnectionUnavailable || headers_sent()) {
+            throw $failure;
+        }
+
+        $fallback = $GLOBALS['registerDatabaseFallback'] ?? null;
+        if ($fallback instanceof Closure && $fallback() === true) {
+            return;
+        }
+
+        http_response_code(503);
+        header('Retry-After: 10');
+        header('Cache-Control: no-store, private');
+        header('Content-Type: text/html; charset=UTF-8');
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'HEAD') {
+            require __DIR__ . '/views/error.php';
+        }
+    });
+}
 
 /**
  * @param array<string, mixed> $config

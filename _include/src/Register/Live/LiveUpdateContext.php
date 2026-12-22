@@ -11,6 +11,7 @@ namespace Register\Live;
 
 use Register\Content\ContentId;
 use Register\Core\Framework\StatefulServiceInterface;
+use Register\Core\Pdo\ConnectionUnavailable;
 
 /** Collects live regions while one server-rendered page is being built. */
 final class LiveUpdateContext implements StatefulServiceInterface
@@ -27,7 +28,11 @@ final class LiveUpdateContext implements StatefulServiceInterface
     /** Samples the journal before page data is read so concurrent writes cannot be missed. */
     public function start(): void
     {
-        $this->cursor ??= $this->repository->currentCursor();
+        try {
+            $this->cursor ??= $this->repository->currentCursor();
+        } catch (ConnectionUnavailable) {
+            // Never fabricate a cursor or prevent an otherwise cached page from rendering.
+        }
     }
 
     public function subscribePosts(int $skip): string

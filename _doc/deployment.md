@@ -166,6 +166,18 @@ Connections still open on first use. Allow for idle workers holding connections 
 account's limit. Extensions that change session settings or create temporary tables should restore
 the settings or drop those tables before the request ends.
 
+On MySQL, Register retries a busy listener once after a random delay of 50–150 ms. This applies
+only to error 2002 with “Resource temporarily unavailable” while opening the connection. SQL
+statements and transactions are never retried. The performance log and query profiler separate
+connection time (including the delay) in `db_connect_ms` from `db_sql_ms`. Check `db_connect_attempts`
+and `db_connect_error` to identify a recovered retry.
+
+During a connection outage, an anonymous request can use an existing public HTML snapshot for up
+to five minutes beyond its normal storage lifetime. Content invalidation, access checks and scheduled
+changes still take precedence. If the requested page needs the database and has no eligible snapshot,
+the server returns HTTP 503 with `Retry-After: 10`. Feed readership is queued with analytics events
+and may appear in reports after a short delay.
+
 ## Upload storage quota
 
 Register limits the total size of regular files stored under `_pictures/` to 1 GiB by default. The

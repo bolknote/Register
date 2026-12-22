@@ -9,6 +9,8 @@ declare(strict_types = 1);
 
 namespace Register\Module\Analytics;
 
+use Psr\Log\LoggerInterface;
+use Register\Core\Pdo\ConnectionUnavailable;
 use Register\Module\VisitorIdentity\VisitorIdentityManager;
 use Register\Core\Config\StringProxy;
 use Register\Core\Controller\Rss\RssStrategyInterface;
@@ -24,6 +26,8 @@ final readonly class AnalyticsRecorder
         private RssReaderParser      $rssReaderParser,
         private StringProxy          $salt,
         private VisitorIdentityManager $visitorIdentityManager,
+        private AnalyticsSpool $spool,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -81,14 +85,23 @@ final readonly class AnalyticsRecorder
             : 'reader:' . ($request->getClientIp() ?? 'unknown') . ':' . $userAgent;
         $readerCount = $aggregator !== null ? $aggregator[1] : 1;
 
-        $this->repository->record(
+        $read = new FeedRead(
             $day,
             $this->feedChannel($rssStrategy),
             hash_hmac('sha256', $day . "\0" . $identity, $this->salt->get()),
-            hitWeight: 1,
-            uniqueWeight: $readerCount,
-            countRepeatedHits: false,
+            $readerCount,
         );
+        try {
+            $this->spool->append([$read]);
+        } catch (\Throwable $error) {
+            $this->logger->warning('Unable to queue a feed read, using the database.', ['exception' => $error]);
+            try {
+                $read->record($this->repository);
+            } catch (ConnectionUnavailable) {
+                // Keep the feed available and let the next poll retry the daily read.
+                $request->attributes->set('_register_feed_read_failed', true);
+            }
+        }
     }
 
     private function skipRequest(Request $request): bool

@@ -41,6 +41,7 @@ function fixture() {
         calls.push({at: now, url});
         const payload = responses.shift();
         if (payload instanceof Error) throw payload;
+        if (payload?.status === 503) return {ok: false, status: 503, json: async () => payload};
         return {ok: true, json: async () => payload || {
             cursor: Number(url.searchParams.get('cursor')), patches: {}, more: false,
         }};
@@ -84,6 +85,17 @@ test('a changed subscribed region restores fast polling', async () => {
     await page.advance(120_000);
     page.responses.push({cursor: 21, patches: {'posts:0': '<div>Updated article</div>'}, more: false});
     await page.advance(page.nextDelay());
+    assert.equal(page.nextDelay(), 15_000);
+});
+
+test('a database outage backs off without advancing the last applied cursor', async () => {
+    const page = fixture();
+    page.responses.push({cursor: 23, patches: {}, more: false}, {status: 503, cursor: 99});
+    await page.advance(page.nextDelay());
+    await page.advance(page.nextDelay());
+    assert.equal(page.nextDelay(), 30_000);
+    await page.advance(page.nextDelay());
+    assert.equal(page.calls.at(-1).url.searchParams.get('cursor'), '23');
     assert.equal(page.nextDelay(), 15_000);
 });
 

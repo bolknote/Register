@@ -9,6 +9,8 @@ declare(strict_types = 1);
 
 namespace Register\Core\Monitoring;
 
+use Register\Core\Pdo\ConnectionUnavailable;
+
 /** Records failures even when the container or its database cannot start. */
 final class FailureDiagnostics
 {
@@ -71,6 +73,11 @@ final class FailureDiagnostics
                 'file' => $exception->getFile(),
                 'line' => $exception->getLine(),
             ];
+            if ($exception instanceof ConnectionUnavailable) {
+                $entry['db_connect_attempts'] = $exception->attempts;
+                $entry['db_connect_ms'] = round($exception->seconds * 1000.0, 3);
+            }
+
             if ($exception instanceof \PDOException) {
                 $entry['sqlstate'] = $exception->errorInfo[0] ?? null;
                 $entry['driver_code'] = $exception->errorInfo[1] ?? null;

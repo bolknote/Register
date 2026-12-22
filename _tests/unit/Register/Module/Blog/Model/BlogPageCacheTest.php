@@ -71,6 +71,24 @@ final class BlogPageCacheTest extends TestCase
         self::assertSame('miss', $response->headers->get('X-Register-Page-Cache'));
     }
 
+    public function testWarmPublicResponseKeepsStorageAndPublicationDeadlinesSeparate(): void
+    {
+        $clock = new BlogPageCacheTestClock(1_000);
+        $cache = new BlogPageCache(new ArrayAdapter(), clock: $clock(...));
+        $render = static function () use ($cache): Response {
+            $cache->invalidateCurrentResponseAt(87_450);
+            return new Response('collection');
+        };
+        $cache->publicResponse('full_bot', '/archive/', $render);
+        self::assertSame(87_400, $cache->refreshAt());
+        self::assertSame(87_450, $cache->responseDeadline());
+        $cache->clearState();
+        $clock->now += 60;
+        $hit = $cache->publicResponse('full_bot', '/archive/', static fn() => self::fail('Unexpected refresh.'));
+        self::assertSame(87_400, $cache->refreshAt());
+        self::assertSame('87450', $hit->headers->get(\Register\Core\Http\Cache\EarlyPageCache::DEADLINE_HEADER));
+    }
+
     public function testBoundedPublicResponseSlotsNeverMixDifferentPaginationUris(): void
     {
         $seen = [];

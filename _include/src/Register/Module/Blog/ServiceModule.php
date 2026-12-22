@@ -167,6 +167,7 @@ final class ServiceModule implements ContainerModuleInterface
             $container->get(\Register\Content\ContentViewRecorderInterface::class),
             $container->get(BotDetector::class),
             $container->get('register_blog_translator'),
+            $container->get(\Register\Core\Http\Cache\EarlyPageCache::class),
         ), [ResponseProcessorInterface::class]);
         $container->set(BlogSidebarResponseProcessor::class, static fn(Container $container): BlogSidebarResponseProcessor => new BlogSidebarResponseProcessor(
             $container->get(BlogPlaceholderProvider::class),

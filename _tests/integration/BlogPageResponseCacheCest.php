@@ -20,6 +20,10 @@ use Register\Core\Pdo\DbLayer;
 use Register\Core\Pdo\PDO;
 use Register\Core\Config\DynamicConfigProvider;
 use Register\Core\Queue\ShutdownWorkCoordinator;
+use Register\Core\Queue\QueueExecutionBudget;
+use Register\Module\Analytics\AnalyticsMaintenanceTask;
+use Register\Module\Analytics\AnalyticsSpool;
+use Symfony\Component\Filesystem\Filesystem;
 use Register\Schema\SchemaManager;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -204,6 +208,9 @@ final class BlogPageResponseCacheCest
 
     public function cachedFeedsStillCountDifferentReadersOncePerDay(\IntegrationTester $I): void
     {
+        /** @var AnalyticsSpool $spool */
+        $spool = $I->grabService(AnalyticsSpool::class);
+        (new Filesystem())->remove($spool->directory());
         /** @var DbLayer $db */
         $db = $I->grabService(DbLayer::class);
         $this->insertPost($db, 'Feed readership fixture', 'feed-readership');
@@ -213,6 +220,11 @@ final class BlogPageResponseCacheCest
         }
 
         $I->seeHttpHeader('X-Register-Page-Cache', 'hit');
+        $I->assertFalse($db->select('hits')->from('register_analytics_daily')
+            ->where("channel = 'feed:blog'")->execute()->fetchAssoc());
+        /** @var AnalyticsMaintenanceTask $maintenance */
+        $maintenance = $I->grabService(AnalyticsMaintenanceTask::class);
+        $I->assertTrue($maintenance->runIfDue(time() + 60, new QueueExecutionBudget(2.0)));
         $row = $db->select('hits, unique_count')->from('register_analytics_daily')
             ->where("channel = 'feed:blog'")->execute()->fetchAssoc();
         $I->assertNotFalse($row);

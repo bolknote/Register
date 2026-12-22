@@ -15,6 +15,7 @@ use Register\Content\ContentViewRecorderInterface;
 use Register\Core\Framework\ResponseProcessorInterface;
 use Register\Core\Comment\DeferredCommentForm;
 use Register\Core\Http\Cache\EarlyPageCache;
+use Register\Core\Pdo\ConnectionUnavailable;
 use Register\Module\Analytics\BotDetector;
 use Register\Core\Template\PartialPageResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -33,6 +34,7 @@ final readonly class ContentViewResponseProcessor implements ResponseProcessorIn
         private ContentViewRecorderInterface $recorder,
         private BotDetector           $botDetector,
         private TranslatorInterface   $translator,
+        private ?EarlyPageCache       $earlyCache = null,
     ) {
     }
 
@@ -45,7 +47,12 @@ final readonly class ContentViewResponseProcessor implements ResponseProcessorIn
             }
 
             $request->attributes->set(EarlyPageCache::CONTENT_ATTRIBUTE, $response->headers->get(self::CONTENT_ID_HEADER));
-            $this->recordPrimaryContent($request, $response);
+            try {
+                $this->recordPrimaryContent($request, $response);
+            } catch (ConnectionUnavailable) {
+                // Both the view spool and its synchronous fallback are unavailable.
+                $response->headers->addCacheControlDirective('no-store');
+            }
 
             $content = $response->getContent();
             if (!\is_string($content) || !DeferredViewCount::existsIn($content)) {
@@ -64,12 +71,26 @@ final readonly class ContentViewResponseProcessor implements ResponseProcessorIn
                 $fragment = $payload['fragment'];
             }
 
-            $totals = $this->views->totals(DeferredViewCount::contentIds($fragment));
+            $contentIds = DeferredViewCount::contentIds($fragment);
+            try {
+                $totals = $this->views->totals($contentIds);
+            } catch (ConnectionUnavailable) {
+                $response->headers->addCacheControlDirective('no-store');
+                $totals = [];
+                foreach ($contentIds as $id) {
+                    $totals[(string)$id] = $this->earlyCache?->lastViewCount((string)$id);
+                }
+            }
+
             $earlyViews = [];
             $hydrated = DeferredViewCount::replace(
                 $fragment,
                 function (ContentId $contentId) use ($totals, &$earlyViews): string {
-                    $count = $totals[(string)$contentId] ?? 0;
+                    $count = $totals[(string)$contentId] ?? null;
+                    if ($count === null) {
+                        return '';
+                    }
+
                     $html = self::renderCounter($count, $this->translator, $contentId);
                     $earlyViews[(string)$contentId] = ['count' => $count, 'html' => $html];
                     return $html;

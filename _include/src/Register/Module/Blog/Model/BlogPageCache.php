@@ -86,6 +86,8 @@ final class BlogPageCache implements StatefulServiceInterface
 
     private ?int $responseDeadline = null;
 
+    private ?int $refreshAt = null;
+
     public function __construct(
         private readonly CacheInterface $cache,
         private readonly bool           $disabled = false,
@@ -491,11 +493,18 @@ final class BlogPageCache implements StatefulServiceInterface
         $this->buildingResponse = false;
         $this->currentResponseInvalidationAt = null;
         $this->responseDeadline = null;
+        $this->refreshAt = null;
     }
 
     public function responseDeadline(): ?int
     {
         return $this->responseDeadline;
+    }
+
+    /** Storage lifetime only. Publication and access deadlines remain absolute. */
+    public function refreshAt(): ?int
+    {
+        return $this->refreshAt;
     }
 
     /** @param callable(): Response $factory */
@@ -526,6 +535,7 @@ final class BlogPageCache implements StatefulServiceInterface
             $before = $this->generation(self::PUBLIC_RESPONSE_GENERATION);
             $this->buildingResponse = true;
             $this->currentResponseInvalidationAt = null;
+            $this->refreshAt = null;
             try {
                 if ($publicIdentity !== null) {
                     $item->expiresAfter(self::PUBLIC_RESPONSE_LIFETIME);
@@ -533,6 +543,12 @@ final class BlogPageCache implements StatefulServiceInterface
                 }
 
                 $response = $factory();
+                if ($this->pdo?->isUnavailable() === true) {
+                    $response->headers->addCacheControlDirective('no-store');
+                    $save = false;
+                    return $response;
+                }
+
                 if ($publicIdentity !== null && $response->headers->hasCacheControlDirective('no-store')) {
                     $save = false;
                     return $response;
@@ -552,7 +568,7 @@ final class BlogPageCache implements StatefulServiceInterface
                 return $response;
             }
 
-            $cached = CachedBlogResponse::fromResponse($response, $version, $validUntil, $scope);
+            $cached = CachedBlogResponse::fromResponse($response, $version, $validUntil, $scope, $this->refreshAt);
             if (!$cached instanceof CachedBlogResponse || !$cached->isFreshAt(($this->clock)())) {
                 $save = false;
 
@@ -569,6 +585,7 @@ final class BlogPageCache implements StatefulServiceInterface
 
             $version = $this->responseDependencyVersion($contentScoped, $value->dependencyScope(), $publicIdentity, $fragmentKey);
             if ($value->matchesDependencyVersion($version) && $value->isFreshAt(($this->clock)())) {
+                $this->refreshAt = $value->refreshAt();
                 return $this->markResponse($value->toResponse(), $key, $miss);
             }
 
@@ -600,7 +617,7 @@ final class BlogPageCache implements StatefulServiceInterface
             throw new \OverflowException('The public response cache deadline exceeds the supported timestamp range.');
         }
 
-        $this->invalidateCurrentResponseAt($deadline);
+        $this->refreshAt = $deadline;
     }
 
     private function responseDependencyVersion(

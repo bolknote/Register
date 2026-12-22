@@ -39,6 +39,8 @@ class PDO extends NativePdo implements StatefulServiceInterface
 
     private bool $connected = false;
 
+    private ConnectionAttempts $connection;
+
     private ?string $configuredDriver = null;
 
     /** @var list<callable(): void> */
@@ -61,29 +63,47 @@ class PDO extends NativePdo implements StatefulServiceInterface
         $this->configuredDriver = \is_string($driver) && \in_array($driver, ['mysql', 'pgsql', 'sqlite'], true)
             ? $driver
             : null;
-        if (!$lazy) {
-            $start = microtime(true);
+        $this->connection = new ConnectionAttempts();
+        $this->initializer = function () use ($dsn, $username, $passwd, $options): void {
             parent::__construct($dsn, $username, $passwd, $options);
-            $this->configureConnection($start);
-        } else {
-            $this->initializer = function () use ($dsn, $username, $passwd, $options): void {
-                $start = microtime(true);
-                parent::__construct($dsn, $username, $passwd, $options);
-                $this->configureConnection($start);
-            };
+        };
+        if ($lazy) {
+            return;
         }
+
+        $this->connection->start();
+        try {
+            parent::__construct($dsn, $username, $passwd, $options);
+        } catch (\PDOException $failure) {
+            $this->connection->retry($failure, $this->configuredDriver === 'mysql', $this->initializer);
+        }
+
+        $this->configureConnection();
     }
 
-    private function configureConnection(float $startedAt): void
+    private function configureConnection(): void
     {
+        $this->connection->finish();
+        $this->initializer = null;
         parent::setAttribute(self::ATTR_ERRMODE, self::ERRMODE_EXCEPTION);
         $this->connected = true;
-        $this->addLog('PDO connect', microtime(true) - $startedAt);
+        $this->addLog('PDO connect', $this->connection->seconds());
+    }
+
+    /** @return array{db_connect_attempts:int,db_connect_ms:float,db_connect_error:?int} */
+    public function connectionMetrics(): array
+    {
+        return $this->connection->metrics();
     }
 
     public function isConnected(): bool
     {
         return $this->connected;
+    }
+
+    public function isUnavailable(): bool
+    {
+        return $this->initializationFailure instanceof ConnectionUnavailable;
     }
 
     public function addConnectionCallback(callable $callback): void
@@ -110,11 +130,17 @@ class PDO extends NativePdo implements StatefulServiceInterface
             throw new \LogicException('A database connection initializer is missing.');
         }
 
-        ($this->initializer)();
-        $this->initializer = null;
-        $callbacks = $this->connectionCallbacks;
-        $this->connectionCallbacks = [];
         try {
+            $this->connection->start();
+            try {
+                ($this->initializer)();
+            } catch (\PDOException $failure) {
+                $this->connection->retry($failure, $this->configuredDriver === 'mysql', $this->initializer);
+            }
+
+            $this->configureConnection();
+            $callbacks = $this->connectionCallbacks;
+            $this->connectionCallbacks = [];
             foreach ($callbacks as $callback) {
                 $callback();
             }
@@ -355,6 +381,7 @@ class PDO extends NativePdo implements StatefulServiceInterface
 
     /**
      * {@inheritdoc}
+     * @throws ConnectionUnavailable
      */
     #[\Override]
     public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): \PDOStatement|false
@@ -408,17 +435,23 @@ class PDO extends NativePdo implements StatefulServiceInterface
     }
 
     /** @return array{count:int, total_seconds:float, slowest_seconds:float} */
-    public function getQueryMetrics(): array
+    public function getQueryMetrics(bool $includeConnection = true): array
     {
+        $count = 0;
         $total = 0.0;
         $slowest = 0.0;
         foreach ($this->log as $entry) {
+            if (!$includeConnection && $entry['statement'] === 'PDO connect') {
+                continue;
+            }
+
+            ++$count;
             $total += $entry['time'];
             $slowest = max($slowest, $entry['time']);
         }
 
         return [
-            'count' => \count($this->log),
+            'count' => $count,
             'total_seconds' => $total,
             'slowest_seconds' => $slowest,
         ];
@@ -428,6 +461,11 @@ class PDO extends NativePdo implements StatefulServiceInterface
     public function clearState(): void
     {
         $this->log = [];
+        if ($this->initializationFailure instanceof ConnectionUnavailable && $this->initializer !== null) {
+            $this->initializationFailure = null;
+            $this->connection = new ConnectionAttempts();
+        }
+
         if (!$this->inTransaction()) {
             $this->afterCommitCallbacks = [];
             $this->afterRollbackCallbacks = [];

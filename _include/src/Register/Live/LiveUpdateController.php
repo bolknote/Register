@@ -14,6 +14,7 @@ use Register\Content\ContentType;
 use Register\Module\Analytics\BotDetector;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Register\Core\Framework\ControllerInterface;
+use Register\Core\Pdo\ConnectionUnavailable;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -54,7 +55,17 @@ final readonly class LiveUpdateController implements ControllerInterface
             return $this->error('At least one valid live region is required.');
         }
 
-        $updates = $this->repository->findAfter($cursor, self::BATCH_SIZE + 1);
+        try {
+            $updates = $this->repository->findAfter($cursor, self::BATCH_SIZE + 1);
+        } catch (ConnectionUnavailable) {
+            // The client backs off on non-2xx responses and keeps its last applied cursor.
+            return new JsonResponse(['cursor' => $cursor], Response::HTTP_SERVICE_UNAVAILABLE, [
+                'Cache-Control' => 'no-store, private',
+                'Retry-After' => '10',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+
         $more    = \count($updates) > self::BATCH_SIZE;
         if ($more) {
             $updates = \array_slice($updates, 0, self::BATCH_SIZE);

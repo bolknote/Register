@@ -36,13 +36,16 @@ final readonly class RequestPerformanceMonitor
         $finishedAt ??= microtime(true);
         $duration = max(0.0, $finishedAt - $this->requestStartedAt);
         $metrics = $this->pdo instanceof PDO
-            ? $this->pdo->getQueryMetrics()
+            ? $this->pdo->getQueryMetrics(includeConnection: false)
             : ['count' => 0, 'total_seconds' => 0.0, 'slowest_seconds' => 0.0];
+        $connection = $this->pdo instanceof PDO ? $this->pdo->connectionMetrics() : [];
+        $connectMs = $connection['db_connect_ms'] ?? 0.0;
+        $databaseMs = $metrics['total_seconds'] * 1000.0 + $connectMs;
 
-        if (!self::exceedsThresholds(
+        if (!isset($connection['db_connect_error']) && !self::exceedsThresholds(
             $duration * 1000.0,
-            $metrics['total_seconds'] * 1000.0,
-            $metrics['slowest_seconds'] * 1000.0,
+            $databaseMs,
+            max($connectMs, $metrics['slowest_seconds'] * 1000.0),
         )) {
             return;
         }
@@ -69,7 +72,9 @@ final readonly class RequestPerformanceMonitor
                 'status' => $statusCode,
                 'duration_ms' => round($duration * 1000.0, 1),
                 'db_queries' => $metrics['count'],
-                'db_ms' => round($metrics['total_seconds'] * 1000.0, 1),
+                'db_ms' => round($databaseMs, 1),
+                ...$connection,
+                'db_sql_ms' => round($metrics['total_seconds'] * 1000.0, 3),
                 'db_slowest_ms' => round($metrics['slowest_seconds'] * 1000.0, 1),
                 'peak_memory_bytes' => memory_get_peak_usage(true),
                 ...($this->resourceUsage?->metrics() ?? []),

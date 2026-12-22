@@ -60,6 +60,12 @@ final class RequestPerformanceMonitorTest extends Unit
         self::assertStringNotContainsString('private', $contents);
         self::assertStringNotContainsString('192.0.2.1', $contents);
         self::assertStringNotContainsString('SELECT 1', $contents);
+        $record = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(1, $record['db_queries']);
+        self::assertSame(1, $record['db_connect_attempts']);
+        self::assertNull($record['db_connect_error']);
+        self::assertGreaterThanOrEqual(0, $record['db_connect_ms']);
+        self::assertEqualsWithDelta($record['db_ms'], $record['db_sql_ms'] + $record['db_connect_ms'], 0.051);
     }
 
     public function testInspectorRanksPathsByAccumulatedSlowTime(): void
