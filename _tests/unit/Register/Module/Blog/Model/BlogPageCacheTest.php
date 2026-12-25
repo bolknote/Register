@@ -110,12 +110,13 @@ final class BlogPageCacheTest extends TestCase
         $clock->now += 2 * 86_400;
         $reader = new BlogPageCache($pool, clock: $clock(...), issueHeaderToken: $issue);
         $response = $reader->contentResponse('full_new_visitor', '/post', static fn() => self::fail('Unexpected render.'));
-        self::assertSame('login ' . $issue()['token'], $response->getContent());
+        $renewed = $reader->headerToken();
+        self::assertSame($issue(), $renewed);
+        self::assertSame('login ' . $renewed['token'], $response->getContent());
         self::assertSame('hit', $response->headers->get(PageCacheHeaders::STATUS));
         self::assertNotSame('"old"', $response->getEtag());
         self::assertNull($response->getLastModified());
         self::assertSame($refresh, $reader->refreshAt());
-        self::assertSame($issue(), $reader->headerToken());
         self::assertSame((string)$deadline, $response->headers->get(\Register\Core\Http\Cache\EarlyPageCache::DEADLINE_HEADER));
         $clock->now = $deadline;
         $closed = $reader->contentResponse('full_new_visitor', '/post', static fn(): Response => new Response('closed'));
