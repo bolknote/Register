@@ -192,9 +192,14 @@ locator records the evaluated cache location. Missing, corrupt, incompatible or 
 falls through to the engine. Configuration/release fingerprints, existing content invalidations,
 recommendation refreshes and maintenance mode prevent reuse of stale responses. Early invalidation
 is deliberately global for now; the underlying fragment caches keep their targeted invalidation.
-Snapshots expire no later than a dependent calendar/sidebar boundary or the embedded sign-in token,
-with a 24-hour safety ceiling. A token deadline also expires the normal HTML cache, so refreshing an
-early snapshot cannot republish an expired form. Updates preserve pending view and analytics spools.
+Blog HTML with the standard guest sign-in dialog can be reused for up to seven days. The dialog's
+public form token still lasts one day. The normal renderer reissues it on a cache hit and publishes
+the public value in a single private cache file. After the embedded token expires, the early cache
+substitutes a current value from the same configuration and generation, recomputes validators and
+compression, or returns control to the engine. The signing key stays out of the page cache.
+Other early snapshots, including feeds and the separate sign-in page, retain the one-day ceiling.
+Calendar changes, sidebar deadlines, scheduled publication and comment closure still take priority.
+Updates preserve pending view and analytics spools.
 Stable hashed filenames replace old snapshots instead of creating directories per invalidation.
 The transport key follows the normal request parser and ignores `X-HTTPS`. Each of the 256 snapshot
 buckets holds at most 32 files and 1 MiB of JSON (8192 snapshots and 256 MiB overall, excluding counter

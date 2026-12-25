@@ -95,7 +95,19 @@ namespace {
         $removed = $cache->collect($now);
         $collection = CacheIoProbe::result();
         $collection['wall_ms'] = (float)(hrtime(true) - $start) / 1e6;
+        $views = [];
+        for ($i = 1; $i <= 64; ++$i) {
+            $views['post:' . $i] = ['count' => $i, 'html' => '<span>' . $i . '</span>'];
+        }
+
+        CacheIoProbe::reset();
+        $cache->publishViews($views);
+        $published = CacheIoProbe::result();
+        CacheIoProbe::reset();
+        $cache->publishViews($views);
+        $unchanged = CacheIoProbe::result();
         echo json_encode([
+            'published_views' => $published, 'unchanged_views' => $unchanged,
             'body_bytes' => strlen($body), 'stored' => $stored, 'empty_store' => $empty,
             'full_bucket_store' => $full, 'collect_removed' => $removed, 'collect' => $collection,
             'body_matches' => ($cache->lookup($server, $now)['body'] ?? null) === $body,

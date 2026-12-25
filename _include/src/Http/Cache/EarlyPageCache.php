@@ -21,6 +21,8 @@ final class EarlyPageCache
 
     public const string DEADLINE_HEADER = 'X-Register-Cache-Deadline';
 
+    public const int PUBLIC_HTML_LIFETIME = 7 * 86_400;
+
     private const int FORMAT = 2;
 
     private const int MAX_BYTES = 4_194_304;
@@ -115,10 +117,6 @@ final class EarlyPageCache
     /** Publish only normalized configuration after the normal bootstrap has evaluated it. */
     public function publishLocation(string $expectedSourceStamp): void
     {
-        if ($expectedSourceStamp !== self::sourceStamp($this->applicationRoot)) {
-            return;
-        }
-
         $directory = realpath($this->cacheDirectory);
         if ($directory === false) {
             return;
@@ -128,7 +126,7 @@ final class EarlyPageCache
             'stamp' => $expectedSourceStamp, 'forwarding_ignored' => $this->ignoreForwardingHeaders, 'public_cookies' => $this->publicCookies,
             'base_path' => $this->basePath];
         $path = self::locationPath($this->applicationRoot);
-        if ($this->read($path) !== $location) {
+        if ($this->read($path) !== $location && $expectedSourceStamp === self::sourceStamp($this->applicationRoot)) {
             $this->write($path, $location);
         }
     }
@@ -272,6 +270,32 @@ final class EarlyPageCache
             }
 
             $changed = false;
+            if (isset($entry['header_token'])) {
+                $original = $entry['header_token'];
+                if (!$this->validHeaderToken($original, $now)) {
+                    return null;
+                }
+
+                if ($original['expires'] <= $now) {
+                    // The engine publishes just the shared public value, never a signing key.
+                    $current = $this->read($this->directory . '/header-token.json');
+                    $credential = $current['credential'] ?? null;
+                    if (($current['fingerprint'] ?? null) !== $entry['fingerprint']
+                        || ($current['generation'] ?? null) !== $entry['generation']
+                        || !$this->validHeaderToken($credential, $now) || $credential['expires'] <= $now) {
+                        return null;
+                    }
+
+                    $body = str_replace($original['token'], $credential['token'], $body, $replaced);
+                    if ($replaced === 0) {
+                        return null;
+                    }
+
+                    $changed = true;
+                }
+            }
+
+            $counters = [];
             foreach ($entry['views'] as $id => $hash) {
                 $view = $this->read($this->viewPath((string)$id));
                 if ($view === null || !is_string($view['html'] ?? null)
@@ -283,12 +307,16 @@ final class EarlyPageCache
 
                     // The stored gzip includes the original counter. Recompress without it.
                     $changed = true;
-                    $body = str_replace($this->viewMarker((string)$id), '', $body);
+                    $counters[$this->viewMarker((string)$id)] = '';
                     continue;
                 }
 
                 $changed = $changed || hash('sha256', $view['html']) !== $hash;
-                $body = str_replace($this->viewMarker((string)$id), $view['html'], $body);
+                $counters[$this->viewMarker((string)$id)] = $view['html'];
+            }
+
+            if ($counters !== []) {
+                $body = strtr($body, $counters);
             }
 
             if ($transformBody !== null) {
@@ -489,8 +517,9 @@ final class EarlyPageCache
      * @param array<string, list<string|null>> $headers
      * @param array<string, array{html:string,count:int}> $views
      * @param array<string,string> $dependencies Versions captured before rendering their dependent content.
+     * @param array{token:string,expires:int}|null $headerToken Shared credential from the public header only.
      */
-    public function store(array $server, array $headers, string $body, array $views = [], ?string $contentId = null, ?int $validUntil = null, ?int $now = null, int $statusCode = 200, array $dependencies = [], ?string $feedChannel = null, ?string $nonce = null, ?int $refreshAt = null): bool
+    public function store(array $server, array $headers, string $body, array $views = [], ?string $contentId = null, ?int $validUntil = null, ?int $now = null, int $statusCode = 200, array $dependencies = [], ?string $feedChannel = null, ?string $nonce = null, ?int $refreshAt = null, ?array $headerToken = null): bool
     {
         $headers = $this->normalizeHeaders($headers);
         $requestBypass = self::requestBypassReason($server, $this->ignoreForwardingHeaders, $this->publicCookies);
@@ -531,7 +560,18 @@ final class EarlyPageCache
 
         try {
             $now ??= time();
-            $expires = min($now + self::MAX_AGE, $validUntil ?? PHP_INT_MAX, $refreshAt ?? PHP_INT_MAX);
+            $lifetime = self::MAX_AGE;
+            if ($headerToken !== null) {
+                if (!$html || $statusCode !== 200 || !$this->validHeaderToken($headerToken, $now)
+                    || $headerToken['expires'] <= $now || !str_contains($body, $headerToken['token'])) {
+                    $this->decision = 'bypass-header-token';
+                    return false;
+                }
+
+                $lifetime = self::PUBLIC_HTML_LIFETIME;
+            }
+
+            $expires = min($now + $lifetime, $validUntil ?? PHP_INT_MAX, $refreshAt ?? PHP_INT_MAX);
             if ($expires <= $now) {
                 $this->decision = 'bypass-expired';
                 return false;
@@ -543,16 +583,31 @@ final class EarlyPageCache
                 return false;
             }
 
-            $gzip = function_exists('gzencode') ? gzencode($body, 3) : false;
+            $fingerprint = $this->fingerprint();
+            if ($headerToken !== null) {
+                $path = $this->directory . '/header-token.json';
+                $current = ['fingerprint' => $fingerprint, 'generation' => $epoch, 'credential' => $headerToken];
+                if ($this->read($path) !== $current) {
+                    $this->write($path, $current);
+                }
+            }
+
+            $gzip = !$nonceTemplate && function_exists('gzencode') ? gzencode($body, 3) : false;
             $viewHashes = [];
+            $markers = [];
             foreach ($views as $id => $view) {
-                if (!str_contains($body, $view['html'])) {
+                if ($view['html'] === '' || !str_contains($body, $view['html'])) {
+                    unset($views[$id]);
                     continue;
                 }
 
-                $this->publishView($id, $view['count'], $view['html']);
-                $body = str_replace($view['html'], $this->viewMarker($id), $body);
+                $markers[$view['html']] = $this->viewMarker($id);
                 $viewHashes[$id] = hash('sha256', $view['html']);
+            }
+
+            if ($markers !== []) {
+                $this->publishViews($views);
+                $body = strtr($body, $markers);
             }
 
             $date = strtotime($headers['date'][0] ?? '');
@@ -563,11 +618,12 @@ final class EarlyPageCache
                 unset($headers[$header]);
             }
 
-            $packed = function_exists('gzencode') ? gzencode($body, 3) : false;
+            $packed = $markers === [] && is_string($gzip) ? $gzip : (function_exists('gzencode') ? gzencode($body, 3) : false);
             $fallbackUntil = $html && $statusCode === 200
                 ? min($expires + self::STALE_IF_ERROR_SECONDS, $validUntil ?? PHP_INT_MAX)
                 : $expires;
-            $entry = ['format' => self::FORMAT, 'status' => $statusCode, 'generation' => $epoch, 'fingerprint' => $this->fingerprint(),
+            $entry = ['format' => self::FORMAT, 'status' => $statusCode, 'generation' => $epoch, 'fingerprint' => $fingerprint,
+                'header_token' => $headerToken,
                 'fallback_until' => $fallbackUntil,
                 'dependencies' => $dependencies, 'stored_at' => $now - $age, 'feed_channel' => $feedChannel, 'nonce_template' => $nonceTemplate,
                 'expires' => $expires, 'headers' => $headers, 'body' => base64_encode(is_string($packed) ? $packed : $body),
@@ -584,6 +640,25 @@ final class EarlyPageCache
             $this->decision = 'bypass-unavailable';
             return false;
         }
+    }
+
+    /**
+     * Validate the public representation only. The sign-in handler still verifies the signature.
+     * @phpstan-assert-if-true array{token:non-empty-string,expires:positive-int} $credential
+     * @psalm-assert-if-true array{token:non-empty-string,expires:positive-int} $credential
+     */
+    private function validHeaderToken(mixed $credential, int $now): bool
+    {
+        if (!is_array($credential) || !is_string($credential['token'] ?? null) || !is_int($credential['expires'] ?? null)
+            || $credential['expires'] > $now + self::MAX_AGE) {
+            return false;
+        }
+
+        if (preg_match('/^([1-9][0-9]{8,11})\.[0-9a-f]{64}$/D', $credential['token'], $matches) !== 1) {
+            return false;
+        }
+
+        return (int)$matches[1] + self::MAX_AGE === $credential['expires'];
     }
 
     public function invalidate(): void
@@ -743,11 +818,36 @@ final class EarlyPageCache
 
     public function publishView(string $contentId, int $count, string $html): void
     {
-        if ($this->disabled || $this->unavailable || $count < 0 || preg_match('/^(?:post|page):[1-9][0-9]*$/D', $contentId) !== 1) {
+        $this->publishViews([$contentId => ['count' => $count, 'html' => $html]]);
+    }
+
+    /** @param array<string, array{count:int,html:string}> $views */
+    public function publishViews(array $views): void
+    {
+        if ($this->disabled || $this->unavailable || $views === []) {
             return;
         }
 
+        $fingerprint = $this->fingerprint();
+        $epoch = $this->epoch();
+        foreach ($views as $contentId => $view) {
+            if ($view['count'] >= 0 && preg_match('/^(?:post|page):[1-9][0-9]*$/D', $contentId) === 1) {
+                $this->writeView($contentId, $view['count'], $view['html'], $fingerprint, $epoch);
+            }
+        }
+    }
+
+    private function writeView(string $contentId, int $count, string $html, string $fingerprint, ?string $epoch): void
+    {
         $path = $this->viewPath($contentId);
+        // A database miss may already have published this counter in the same request.
+        // Skip lock creation on a match, but always check again under the lock before writing.
+        $current = $this->read($path);
+        if (($current['fingerprint'] ?? null) === $fingerprint && ($current['generation'] ?? null) === $epoch
+            && ($current['count'] ?? null) === $count && ($current['html'] ?? null) === $html) {
+            return;
+        }
+
         $parent = dirname($path);
         if (!is_dir($parent) && !self::withoutWarnings(static fn(): bool => mkdir($parent, 0700, true)) && !is_dir($parent)) {
             throw new \RuntimeException('Unable to create the public-counter directory.');
@@ -764,8 +864,10 @@ final class EarlyPageCache
                 throw new \RuntimeException('Unable to lock a public counter.');
             }
 
-            $fingerprint = $this->fingerprint();
-            $epoch = $this->epoch();
+            if ($this->epoch() !== $epoch) {
+                return;
+            }
+
             $old = $this->read($path);
             $oldCount = $old['count'] ?? null;
             if (($old['fingerprint'] ?? null) === $fingerprint && ($old['generation'] ?? null) === $epoch
@@ -815,18 +917,19 @@ final class EarlyPageCache
         $entry = ['metadata' => array_intersect_key($entry, array_flip([
             'format', 'generation', 'fingerprint', 'expires', 'fallback_until',
         ]))] + $entry;
-        $bytes = strlen(json_encode($entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        $json = json_encode($entry, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $bytes = strlen($json);
         if ($bytes > self::MAX_BUCKET_BYTES) {
             return false;
         }
 
-        return $this->withDirectoryLock(dirname($path), function () use ($path, $entry, $bytes, $now): bool {
+        return $this->withDirectoryLock(dirname($path), function () use ($path, $json, $bytes, $now): bool {
             $removed = 0;
             if (!$this->trimBucket(dirname($path), $now, $removed, $path, $bytes)) {
                 return false;
             }
 
-            $this->write($path, $entry);
+            $this->writeJson($path, $json);
             return true;
         });
     }
@@ -1033,6 +1136,11 @@ final class EarlyPageCache
     /** @param array<string, mixed> $data */
     private function write(string $path, array $data): void
     {
+        $this->writeJson($path, json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    }
+
+    private function writeJson(string $path, string $json): void
+    {
         $directory = dirname($path);
         if (!is_dir($directory) && !self::withoutWarnings(static fn(): bool => mkdir($directory, 0700, true)) && !is_dir($directory)) {
             throw new \RuntimeException('Unable to create the early-cache directory.');
@@ -1045,7 +1153,6 @@ final class EarlyPageCache
 
         try {
             self::withoutWarnings(static fn(): bool => chmod($temporary, 0600));
-            $json = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             if (strlen($json) > self::MAX_BYTES
                 || self::withoutWarnings(static fn(): int|false => file_put_contents($temporary, $json)) !== strlen($json)
                 || !self::withoutWarnings(static fn(): bool => rename($temporary, $path))) {

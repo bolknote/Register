@@ -89,6 +89,61 @@ final class BlogPageCacheTest extends TestCase
         self::assertSame('87450', $hit->headers->get(\Register\Core\Http\Cache\EarlyPageCache::DEADLINE_HEADER));
     }
 
+    public function testPublicHeaderCanRenewWithoutRebuildingThePostOrExtendingTheCommentDeadline(): void
+    {
+        $pool = new ArrayAdapter();
+        $clock = new BlogPageCacheTestClock(1_800_000_000);
+        $issue = static fn(): array => ['token' => $clock->now . '.' . str_repeat('a', 64), 'expires' => $clock->now + 86_400];
+        $cache = new BlogPageCache($pool, clock: $clock(...), issueHeaderToken: $issue);
+        $deadline = $clock->now + 3 * 86_400;
+        $old = $issue();
+        $cache->contentResponse('full_new_visitor', '/post', static function () use ($cache, $deadline, $old): Response {
+            $cache->registerHeaderToken($old['expires'], $old['token']);
+            $cache->invalidateCurrentResponseAt($deadline);
+            return new Response('login ' . $old['token'], headers: ['ETag' => '"old"', 'Last-Modified' => 'Mon, 01 Jan 2024 00:00:00 GMT']);
+        });
+        $refresh = $cache->refreshAt();
+        self::assertSame($clock->now + 7 * 86_400, $refresh);
+        $cache->clearState();
+        self::assertNull($cache->headerToken());
+
+        $clock->now += 2 * 86_400;
+        $reader = new BlogPageCache($pool, clock: $clock(...), issueHeaderToken: $issue);
+        $response = $reader->contentResponse('full_new_visitor', '/post', static fn() => self::fail('Unexpected render.'));
+        self::assertSame('login ' . $issue()['token'], $response->getContent());
+        self::assertSame('hit', $response->headers->get(PageCacheHeaders::STATUS));
+        self::assertNotSame('"old"', $response->getEtag());
+        self::assertNull($response->getLastModified());
+        self::assertSame($refresh, $reader->refreshAt());
+        self::assertSame($issue(), $reader->headerToken());
+        self::assertSame((string)$deadline, $response->headers->get(\Register\Core\Http\Cache\EarlyPageCache::DEADLINE_HEADER));
+        $clock->now = $deadline;
+        $closed = $reader->contentResponse('full_new_visitor', '/post', static fn(): Response => new Response('closed'));
+        self::assertSame('closed', $closed->getContent());
+        self::assertNull($reader->headerToken());
+    }
+
+    public function testRenewableHtmlExpiresWhenTheFooterYearChanges(): void
+    {
+        $newYear = (new \DateTimeImmutable('2027-01-01 00:00:00'))->getTimestamp();
+        $clock = new BlogPageCacheTestClock($newYear - 2 * 86_400);
+        $issue = static fn(): array => ['token' => $clock->now . '.' . str_repeat('a', 64), 'expires' => $clock->now + 86_400];
+        $cache = new BlogPageCache(new ArrayAdapter(), clock: $clock(...), issueHeaderToken: $issue);
+        $render = static function () use ($cache, $clock, $issue): Response {
+            $token = $issue();
+            $cache->registerHeaderToken($token['expires'], $token['token']);
+            return new Response(date('Y', $clock->now));
+        };
+        $page = $cache->contentResponse('full_new_visitor', '/post', $render);
+        self::assertSame('2026', $page->getContent());
+        self::assertSame($newYear, $cache->responseDeadline());
+        $cache->clearState();
+        $clock->now = $newYear;
+        $updated = $cache->contentResponse('full_new_visitor', '/post', $render);
+        self::assertSame('2027', $updated->getContent());
+        self::assertSame('miss', $updated->headers->get(PageCacheHeaders::STATUS));
+    }
+
     public function testBoundedPublicResponseSlotsNeverMixDifferentPaginationUris(): void
     {
         $seen = [];
@@ -451,6 +506,39 @@ final class BlogPageCacheTest extends TestCase
             static fn(string $key): bool => str_starts_with($key, 'register_blog_post_page_context_entry_v1_'),
         );
         self::assertCount(2, $keys);
+    }
+
+    public function testColdPostsReuseTheSameIndexBlockUntilPostDataChanges(): void
+    {
+        $pool = new ArrayAdapter();
+        $cache = new BlogPageCache($pool);
+        $builds = 0;
+        $factory = static function () use (&$builds): PostPageContextIndex {
+            $author = 'Author ' . ++$builds;
+            $posts = [];
+            foreach ([1, 2, 64, 130] as $id) {
+                $posts[$id] = ['Title ' . $id, '/post-' . $id, $author, '', 1_700_000_000, 'post-' . $id];
+            }
+
+            return new PostPageContextIndex($posts, [], [64 => 2], [2 => 64], [], true);
+        };
+
+        $this->assertPostContextAuthor('Author 1', $cache->indexedPostContext(1, $factory));
+        // A fresh worker can read an adjacent post even if the full index was evicted.
+        $pool->delete('register_blog_post_page_context_v2');
+        $reader = new BlogPageCache($pool);
+        $second = $reader->indexedPostContext(2, $factory);
+        $this->assertPostContextAuthor('Author 1', $second);
+        self::assertSame('/post-64', $second?->forward['link'] ?? null);
+        self::assertNull($reader->indexedPostContext(3, $factory));
+        $cache->invalidateCommentChange(ContentId::post(1));
+        $this->assertPostContextAuthor('Author 1', $reader->indexedPostContext(1, $factory));
+
+        $cache->invalidateContentChange(ContentId::post(1));
+        $this->assertPostContextAuthor('Author 2', $reader->indexedPostContext(1, $factory));
+        $this->assertPostContextAuthor('Author 2', $reader->indexedPostContext(2, $factory));
+        self::assertSame('/post-2', $reader->indexedPostContext(64, $factory)?->back['link'] ?? null);
+        self::assertSame(2, $builds);
     }
 
     public function testCommentChangeInvalidatesOnlyTheAffectedPostAndCommentDependencies(): void

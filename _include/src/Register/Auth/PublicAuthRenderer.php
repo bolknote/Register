@@ -31,7 +31,7 @@ final readonly class PublicAuthRenderer
     ) {
     }
 
-    /** @param (\Closure(int): void)|null $expireResponseAt */
+    /** @param (\Closure(int, string): void)|null $expireResponseAt */
     public function renderHeader(Request $request, ?\Closure $expireResponseAt = null): string
     {
         return $this->viewer->render('public_auth_header', [
@@ -69,7 +69,7 @@ final readonly class PublicAuthRenderer
         ]);
     }
 
-    /** @param (\Closure(int): void)|null $expireResponseAt */
+    /** @param (\Closure(int, string): void)|null $expireResponseAt */
     public function renderDialog(Request $request, ?\Closure $expireResponseAt = null): string
     {
         return $this->viewer->render('public_auth_dialog', $this->dialogVariables($request, $expireResponseAt));
@@ -109,7 +109,7 @@ final readonly class PublicAuthRenderer
     }
 
     /**
-     * @param (\Closure(int): void)|null $expireResponseAt
+     * @param (\Closure(int, string): void)|null $expireResponseAt
      * @return array<string, mixed>
      */
     private function dialogVariables(Request $request, ?\Closure $expireResponseAt, bool $authPanel = false): array
@@ -117,7 +117,7 @@ final readonly class PublicAuthRenderer
         $returnPath = $this->returnPath($request, $authPanel);
         $credential = $this->formToken->issueWithExpiry();
         if ($expireResponseAt !== null) {
-            $expireResponseAt($credential['expires']);
+            $expireResponseAt($credential['expires'], $credential['token']);
         }
 
         return [

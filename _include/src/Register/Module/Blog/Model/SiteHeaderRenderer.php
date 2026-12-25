@@ -45,7 +45,7 @@ final readonly class SiteHeaderRenderer
             'is_home'          => $request->getPathInfo() === '/',
             'site_tools_html'  => $this->renderTools($request),
             'public_auth_html' => $includeAccount
-                ? $this->publicAuthRenderer->renderHeader($request, $this->pageCache->invalidateCurrentResponseAt(...))
+                ? $this->publicAuthRenderer->renderHeader($request, $this->pageCache->registerHeaderToken(...))
                 : '',
             'create_post_html' => $this->postFeedRenderer->renderCreateTemplate($request),
             'editor_resources_html' => $editorConfig === null ? '' : $this->viewer->render(

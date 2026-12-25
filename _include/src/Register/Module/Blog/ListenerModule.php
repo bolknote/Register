@@ -88,7 +88,7 @@ final readonly class ListenerModule implements ContainerAwareListenerModuleInter
                     '<!-- register_public_auth_header -->',
                     $container->get(PublicAuthRenderer::class)->renderHeader(
                         $request,
-                        $container->get(BlogPageCache::class)->invalidateCurrentResponseAt(...),
+                        $container->get(BlogPageCache::class)->registerHeaderToken(...),
                     ),
                 );
             }

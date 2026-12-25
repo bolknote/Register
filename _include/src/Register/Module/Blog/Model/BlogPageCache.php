@@ -36,6 +36,10 @@ final class BlogPageCache implements StatefulServiceInterface
 
     private const string POST_PAGE_CONTEXT_ENTRY_PREFIX = 'register_blog_post_page_context_entry_v1_';
 
+    private const string POST_PAGE_CONTEXT_BLOCK_PREFIX = 'register_blog_post_page_context_block_v1_';
+
+    private const int CONTEXT_BLOCK_SIZE = 64;
+
     private const string POST_PAGE_CONTEXT_GENERATION_KEY = 'register_blog_post_page_context_generation_v1';
 
     private const string RECENT_COMMENTS_KEY = 'register_blog_recent_comments_v3';
@@ -88,6 +92,10 @@ final class BlogPageCache implements StatefulServiceInterface
 
     private ?int $refreshAt = null;
 
+    /** @var array{token:string,expires:int}|null */
+    private ?array $headerToken = null;
+
+    /** @param (\Closure(): array{token:string,expires:int})|null $issueHeaderToken */
     public function __construct(
         private readonly CacheInterface $cache,
         private readonly bool           $disabled = false,
@@ -95,6 +103,7 @@ final class BlogPageCache implements StatefulServiceInterface
         private readonly ?PDO            $pdo = null,
         ?\Closure                        $clock = null,
         private readonly ?EarlyPageCache  $earlyPageCache = null,
+        private readonly ?\Closure        $issueHeaderToken = null,
     ) {
         $this->hotCache = $hotCache ?? $cache;
         $this->clock = $clock ?? time(...);
@@ -195,6 +204,30 @@ final class BlogPageCache implements StatefulServiceInterface
             $this->cache,
             self::POST_PAGE_CONTEXT_GENERATION_KEY,
         );
+    }
+
+    /** @param callable(): PostPageContextIndex $buildIndex */
+    public function indexedPostContext(int $postId, callable $buildIndex): ?PostPageContext
+    {
+        if ($postId < 1) {
+            throw new \InvalidArgumentException('A post context requires a positive post ID.');
+        }
+
+        if ($this->disabled) {
+            return $buildIndex()->forPost($postId);
+        }
+
+        // A crawl of distinct URLs must not deserialize the entire post graph for every URL.
+        // Populate only the requested block, sharing calendars and series across its posts.
+        $start = $postId - $postId % self::CONTEXT_BLOCK_SIZE;
+        $block = $this->fragment(
+            self::POST_PAGE_CONTEXT_BLOCK_PREFIX . $start,
+            fn(): PostPageContextIndex => $this->postPageContextIndex($buildIndex)->slice($start, self::CONTEXT_BLOCK_SIZE),
+            $this->cache,
+            self::POST_PAGE_CONTEXT_GENERATION_KEY,
+        );
+
+        return $block->forPost($postId);
     }
 
     /**
@@ -486,6 +519,27 @@ final class BlogPageCache implements StatefulServiceInterface
             : min($this->currentResponseInvalidationAt, $timestamp);
     }
 
+    /** Only the shared sign-in dialog can be renewed independently of the page. */
+    public function registerHeaderToken(int $expires, string $token): void
+    {
+        if (!$this->buildingResponse || $this->issueHeaderToken === null) {
+            $this->invalidateCurrentResponseAt($expires);
+            return;
+        }
+
+        if ($this->headerToken !== null && $this->headerToken['token'] !== $token) {
+            $this->invalidateCurrentResponseAt($this->headerToken['expires']);
+        }
+
+        $this->headerToken = ['token' => $token, 'expires' => $expires];
+    }
+
+    /** @return array{token:string,expires:int}|null */
+    public function headerToken(): ?array
+    {
+        return $this->headerToken;
+    }
+
     #[\Override]
     public function clearState(): void
     {
@@ -494,6 +548,7 @@ final class BlogPageCache implements StatefulServiceInterface
         $this->currentResponseInvalidationAt = null;
         $this->responseDeadline = null;
         $this->refreshAt = null;
+        $this->headerToken = null;
     }
 
     public function responseDeadline(): ?int
@@ -505,6 +560,14 @@ final class BlogPageCache implements StatefulServiceInterface
     public function refreshAt(): ?int
     {
         return $this->refreshAt;
+    }
+
+    private function beginResponse(): void
+    {
+        $this->buildingResponse = true;
+        $this->currentResponseInvalidationAt = null;
+        $this->refreshAt = null;
+        $this->headerToken = null;
     }
 
     /** @param callable(): Response $factory */
@@ -533,15 +596,8 @@ final class BlogPageCache implements StatefulServiceInterface
             // A cold path has no content ID until rendering resolves it. Detect
             // changes during that lookup before assigning a per-document version.
             $before = $this->generation(self::PUBLIC_RESPONSE_GENERATION);
-            $this->buildingResponse = true;
-            $this->currentResponseInvalidationAt = null;
-            $this->refreshAt = null;
+            $this->beginResponse();
             try {
-                if ($publicIdentity !== null) {
-                    $item->expiresAfter(self::PUBLIC_RESPONSE_LIFETIME);
-                    $this->expirePublicResponse();
-                }
-
                 $response = $factory();
                 if ($this->pdo?->isUnavailable() === true) {
                     $response->headers->addCacheControlDirective('no-store');
@@ -552,6 +608,20 @@ final class BlogPageCache implements StatefulServiceInterface
                 if ($publicIdentity !== null && $response->headers->hasCacheControlDirective('no-store')) {
                     $save = false;
                     return $response;
+                }
+
+                $headerToken = $this->headerToken;
+                if ($headerToken !== null) {
+                    // The footer and archive navigation change at local New Year.
+                    $now = (new \DateTimeImmutable())->setTimestamp(($this->clock)());
+                    $newYear = $now->setDate((int)$now->format('Y') + 1, 1, 1)->setTime(0, 0);
+                    $this->invalidateCurrentResponseAt($newYear->getTimestamp());
+                }
+
+                if ($headerToken !== null || $publicIdentity !== null) {
+                    $lifetime = $headerToken !== null ? EarlyPageCache::PUBLIC_HTML_LIFETIME : self::PUBLIC_RESPONSE_LIFETIME;
+                    $item->expiresAfter($lifetime);
+                    $this->expirePublicResponse($lifetime);
                 }
 
                 $validUntil = $this->currentResponseInvalidationAt;
@@ -568,7 +638,7 @@ final class BlogPageCache implements StatefulServiceInterface
                 return $response;
             }
 
-            $cached = CachedBlogResponse::fromResponse($response, $version, $validUntil, $scope, $this->refreshAt);
+            $cached = CachedBlogResponse::fromResponse($response, $version, $validUntil, $scope, $this->refreshAt, $headerToken['token'] ?? null);
             if (!$cached instanceof CachedBlogResponse || !$cached->isFreshAt(($this->clock)())) {
                 $save = false;
 
@@ -584,9 +654,11 @@ final class BlogPageCache implements StatefulServiceInterface
             }
 
             $version = $this->responseDependencyVersion($contentScoped, $value->dependencyScope(), $publicIdentity, $fragmentKey);
-            if ($value->matchesDependencyVersion($version) && $value->isFreshAt(($this->clock)())) {
+            if ($value->matchesDependencyVersion($version) && $value->isFreshAt(($this->clock)())
+                && ($value->headerToken() === null || $this->issueHeaderToken !== null)) {
                 $this->refreshAt = $value->refreshAt();
-                return $this->markResponse($value->toResponse(), $key, $miss);
+                $this->headerToken = $value->headerToken() !== null ? $this->issueHeaderToken?->__invoke() : null;
+                return $this->markResponse($value->toResponse($this->headerToken['token'] ?? null), $key, $miss);
             }
 
             if ($attempt === 0) {
@@ -610,9 +682,9 @@ final class BlogPageCache implements StatefulServiceInterface
         return $response;
     }
 
-    private function expirePublicResponse(): void
+    private function expirePublicResponse(int $lifetime = self::PUBLIC_RESPONSE_LIFETIME): void
     {
-        $deadline = ($this->clock)() + self::PUBLIC_RESPONSE_LIFETIME;
+        $deadline = ($this->clock)() + $lifetime;
         if (!is_int($deadline)) {
             throw new \OverflowException('The public response cache deadline exceeds the supported timestamp range.');
         }

@@ -24,6 +24,7 @@ final readonly class CachedBlogResponse
         private ?string $dependencyScope,
         private ?int    $validUntil,
         private ?int    $refreshAt,
+        private ?string $headerToken,
     ) {
     }
 
@@ -33,6 +34,7 @@ final readonly class CachedBlogResponse
         ?int $validUntil = null,
         ?string $dependencyScope = null,
         ?int $refreshAt = null,
+        ?string $headerToken = null,
     ): ?self
     {
         $content = $response->getContent();
@@ -51,6 +53,7 @@ final readonly class CachedBlogResponse
             $dependencyScope,
             $validUntil,
             $refreshAt,
+            $headerToken,
         );
     }
 
@@ -76,9 +79,23 @@ final readonly class CachedBlogResponse
         return $this->refreshAt ?? null;
     }
 
-    public function toResponse(): Response
+    public function headerToken(): ?string
+    {
+        return $this->headerToken ?? null;
+    }
+
+    public function toResponse(?string $freshToken = null): Response
     {
         $response = new Response($this->content, $this->status, $this->headers);
+        $token = $this->headerToken();
+        if ($token !== null && $freshToken !== null && $token !== $freshToken) {
+            $body = str_replace($token, $freshToken, $this->content);
+            $response->setContent($body);
+            $response->setEtag(md5($body), true);
+            $response->headers->remove('Last-Modified');
+            $response->headers->remove('Content-Length');
+        }
+
         if ($this->validUntil !== null) {
             $response->headers->set(EarlyPageCache::DEADLINE_HEADER, (string)$this->validUntil);
         }

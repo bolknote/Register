@@ -155,6 +155,7 @@ final class ServiceModule implements ContainerModuleInterface
                 $pageCachePools->hot,
                 $pdo,
                 earlyPageCache: $container->get(\Register\Core\Http\Cache\EarlyPageCache::class),
+                issueHeaderToken: $container->get(\Register\Auth\PublicAuthFormToken::class)->issueWithExpiry(...),
             );
         }, [StatefulServiceInterface::class]);
         $container->set(BlogResponseCachePolicy::class, static fn(Container $container): BlogResponseCachePolicy => new BlogResponseCachePolicy(

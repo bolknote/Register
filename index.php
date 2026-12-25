@@ -74,7 +74,7 @@ $app = require __DIR__ . '/_include/common.php';
 $shutdownCoordinator = $app->container->get(ShutdownWorkCoordinator::class);
 try {
     $registerEarlyPageCache = $app->container->get(EarlyPageCache::class);
-    $registerEarlyPageCache->publishLocation(EarlyPageCache::sourceStamp(__DIR__));
+    $registerEarlyPageCache->publishLocation($registerEarlyPageCache->representationVersion());
 } catch (Throwable) {
     $registerEarlyPageCache = null;
 }
@@ -176,6 +176,7 @@ if ($registerEarlyPageCache instanceof EarlyPageCache && in_array($response->get
         feedChannel: $request->attributes->get(EarlyPageCache::FEED_ATTRIBUTE),
         nonce: $trustedInlineElementNum > 0 ? $scriptNonce : null,
         refreshAt: $pageCache->refreshAt(),
+        headerToken: $pageCache->headerToken(),
     );
     $response->headers->set('X-Register-Early-Cache', $registerEarlyPageCache->decision());
 }

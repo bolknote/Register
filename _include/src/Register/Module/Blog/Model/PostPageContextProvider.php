@@ -27,10 +27,7 @@ final readonly class PostPageContextProvider
 
     public function forPost(int $postId): ?PostPageContext
     {
-        return $this->pageCache->postPageContext(
-            $postId,
-            fn(): ?PostPageContext => $this->pageCache->postPageContextIndex($this->buildIndex(...))->forPost($postId),
-        );
+        return $this->pageCache->indexedPostContext($postId, $this->buildIndex(...));
     }
 
     private function buildIndex(): PostPageContextIndex

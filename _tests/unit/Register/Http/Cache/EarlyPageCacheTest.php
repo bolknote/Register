@@ -57,6 +57,64 @@ final class EarlyPageCacheTest extends TestCase
         self::assertNotNull($nextRequest->lookup($unrelated));
     }
 
+    public function testWeekOldHtmlRequiresALiveHeaderTokenAndRevalidatesItsGzipAndEtag(): void
+    {
+        $now = 1_800_000_000;
+        $cache = $this->cache();
+        $credential = static fn(int $at): array => ['token' => $at . '.' . str_repeat('a', 64), 'expires' => $at + 86_400];
+        $first = $credential($now);
+        $body = 'header ' . $first['token'] . ' and ' . $first['token'];
+        $server = $this->request();
+        self::assertTrue($cache->store($server, $this->headers(), $body, now: $now, headerToken: $first));
+        $original = $cache->lookup($server, $now + 86_399);
+        self::assertNotNull($original);
+        self::assertSame($body, $original['body']);
+        self::assertNull($cache->lookup($server, $first['expires']));
+        self::assertNull($cache->lookup($server, $first['expires'], databaseUnavailable: true));
+
+        $later = $now + 6 * 86_400 + 60;
+        $fresh = $credential($later);
+        self::assertTrue($cache->store($this->request(['REQUEST_URI' => '/second']), $this->headers(),
+            'other ' . $fresh['token'], now: $later, headerToken: $fresh));
+        $expected = 'header ' . $fresh['token'] . ' and ' . $fresh['token'];
+        $hit = $cache->lookup($this->request(['HTTP_IF_NONE_MATCH' => $original['headers']['etag'][0]]), $later);
+        self::assertNotNull($hit);
+        self::assertSame(200, $hit['status']);
+        self::assertSame($expected, $hit['body']);
+        self::assertNotSame($original['headers']['etag'], $hit['headers']['etag']);
+        self::assertSame(304, $cache->lookup($this->request(['HTTP_IF_NONE_MATCH' => $hit['headers']['etag'][0]]), $later)['status'] ?? null);
+        if (function_exists('gzencode')) {
+            $gzip = $cache->lookup($this->request(['HTTP_ACCEPT_ENCODING' => 'gzip']), $later);
+            self::assertNotNull($gzip);
+            self::assertSame($expected, gzdecode($gzip['body']));
+        }
+
+        self::assertNull($cache->lookup($server, $now + 7 * 86_400));
+        self::assertSame($expected, $cache->lookup($server, $now + 7 * 86_400, databaseUnavailable: true)['body'] ?? null);
+        self::assertNull($cache->lookup($server, $now + 7 * 86_400 + 300, databaseUnavailable: true));
+    }
+
+    public function testHeaderRenewalRespectsRealDeadlinesAndRejectsBrokenTokenStorage(): void
+    {
+        $cache = $this->cache();
+        $now = 1_800_000_000;
+        $server = $this->request();
+        $first = ['token' => $now . '.' . str_repeat('a', 64), 'expires' => $now + 86_400];
+        $deadline = $now + 86_500;
+        self::assertFalse($cache->store($server, $this->headers(), 'missing', now: $now, headerToken: $first));
+        self::assertTrue($cache->store($server, $this->headers(), $first['token'], validUntil: $deadline, now: $now, headerToken: $first));
+        $later = $now + 86_400;
+        $fresh = ['token' => $later . '.' . str_repeat('b', 64), 'expires' => $later + 86_400];
+        self::assertTrue($cache->store($this->request(['REQUEST_URI' => '/second']), $this->headers(), $fresh['token'], now: $later, headerToken: $fresh));
+        self::assertSame($fresh['token'], $cache->lookup($server, $deadline - 1)['body'] ?? null);
+        self::assertNull($cache->lookup($server, $deadline));
+        self::assertNull($cache->lookup($server, $deadline, databaseUnavailable: true));
+        $path = $this->directory . '/cache/early-pages-v1/header-token.json';
+        file_put_contents($path, '{"credential":{"token":"invalid"}}');
+        self::assertNull($cache->lookup($server, $later));
+        self::assertNull($cache->lookup($server, $later, databaseUnavailable: true));
+    }
+
     public function testDatabaseFallbackHasABoundedGracePeriodOnlyForTheStorageTtl(): void
     {
         $server = $this->request();

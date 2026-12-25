@@ -31,5 +31,11 @@ final class EarlyPageCacheIoTest extends TestCase
             'Storing one page must not reread the HTML of the other pages in its bucket.');
         self::assertLessThanOrEqual(32_768, $result['collect']['snapshot_bytes'],
             'Collecting a healthy bucket must not reread its cached HTML.');
+        self::assertSame(64, $result['published_views']['writes']);
+        self::assertSame(0, $result['unchanged_views']['writes']);
+        foreach (['published_views', 'unchanged_views'] as $operation) {
+            self::assertLessThan(128 * 1024, $result[$operation]['read_bytes'],
+                'The configuration fingerprint must be calculated once per batch of counters.');
+        }
     }
 }

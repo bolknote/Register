@@ -38,6 +38,8 @@ final class PostPageContextIndexTest extends TestCase
         self::assertSame(['title' => 'Third', 'link' => '/third'], $context->forward);
         self::assertSame([8 => ['first', 'second'], 9 => ['third']], $context->dayUrls);
         self::assertNull($index->forPost(99));
+        self::assertEquals($context, $index->slice(2, 1)->forPost(2));
+        self::assertNull($index->slice(98, 3)->forPost(2));
     }
 
     /** @return array{string, string, string, string, int, string} */

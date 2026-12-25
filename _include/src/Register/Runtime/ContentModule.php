@@ -68,9 +68,15 @@ final readonly class ContentModule implements ContainerModuleInterface
                     $early = $container->get(\Register\Core\Http\Cache\EarlyPageCache::class);
                     try {
                         $translator = $container->get('register_blog_translator');
+                        $views = [];
                         foreach ($totals as $id => $count) {
-                            $early->publishView((string)$id, $count, \Register\Module\Blog\Model\ContentViewResponseProcessor::renderCounter($count, $translator, ContentId::fromString((string)$id)));
+                            $views[$id] = [
+                                'count' => $count,
+                                'html' => \Register\Module\Blog\Model\ContentViewResponseProcessor::renderCounter($count, $translator, ContentId::fromString((string)$id)),
+                            ];
                         }
+
+                        $early->publishViews($views);
                     } catch (\Throwable $error) {
                         $early->invalidate();
                         $container->get(LoggerInterface::class)->warning('Unable to refresh early-cache view counters.', ['exception' => $error]);

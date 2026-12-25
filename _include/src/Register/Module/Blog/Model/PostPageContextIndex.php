@@ -29,6 +29,37 @@ final readonly class PostPageContextIndex
     ) {
     }
 
+    /** Keep all direct references needed by posts in this ID range, including links outside it. */
+    public function slice(int $start, int $size): self
+    {
+        $offset = $size - 1;
+        $ids = array_fill_keys(range($start, $start + $offset), true);
+        $back = array_intersect_key($this->back, $ids);
+        $forward = array_intersect_key($this->forward, $ids);
+        $months = [];
+        $series = [];
+        foreach (array_intersect_key($this->posts, $ids) as $post) {
+            $month = date('Y-n', $post[4]);
+            $months[$month] = $this->monthPosts[$month] ?? [];
+            if ($post[3] !== '') {
+                $series[$post[3]] = $this->series[$post[3]] ?? [];
+            }
+        }
+
+        $ids += array_fill_keys($back, true) + array_fill_keys($forward, true);
+        foreach ($months as $days) {
+            foreach ($days as $dayIds) {
+                $ids += array_fill_keys($dayIds, true);
+            }
+        }
+
+        foreach ($series as $relatedIds) {
+            $ids += array_fill_keys($relatedIds, true);
+        }
+
+        return new self(array_intersect_key($this->posts, $ids), $series, $back, $forward, $months, $this->showAuthors);
+    }
+
     public function forPost(int $postId): ?PostPageContext
     {
         $post = $this->posts[$postId] ?? null;

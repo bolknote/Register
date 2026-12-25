@@ -17,6 +17,19 @@ use Register\Module\Typography\Typograph;
  */
 final class TypographTest extends Unit
 {
+    public function testLongListingPreservesEachProtectedFragment(): void
+    {
+        $source = '';
+        $expected = '';
+        for ($i = 0; $i < 500; ++$i) {
+            $open = '<p data-item="' . $i . '"><code>"' . $i . '"...</code>';
+            $source .= $open . ' "Пример"...</p>';
+            $expected .= $open . ' «Пример»…</p>';
+        }
+
+        self::assertSame($expected, Typograph::process($source, 'ru'));
+    }
+
     /**
      * @dataProvider russianTextProvider
      */

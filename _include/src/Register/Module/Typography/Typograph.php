@@ -106,12 +106,12 @@ final class Typograph
 
         // Put sensitive data back
         if (\count($savedSubstrings) > 0) {
-            $contents = preg_replace_callback('#<¬(\d+)¬>#S', static function ($matches) use ($savedSubstrings): string {
-                $result = $savedSubstrings[$matches[1]] ?? $matches[0];
-                unset($savedSubstrings[$matches[1]]);
-
-                return $result;
-            }, $contents) ?? throw new \RuntimeException('Unable to restore protected typography fragments.');
+            // Mutating a by-value capture copies the entire table for every HTML tag.
+            $contents = preg_replace_callback(
+                '#<¬(\d+)¬>#S',
+                static fn(array $matches): string => $savedSubstrings[$matches[1]] ?? $matches[0],
+                $contents,
+            ) ?? throw new \RuntimeException('Unable to restore protected typography fragments.');
         }
 
         // Move one unambiguous pair of enclosing quotation marks outside a link
