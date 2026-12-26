@@ -77,6 +77,26 @@ final readonly class AnalyticsSpool
         return false;
     }
 
+    /** Sealed filenames only tell us when the shard closed, not when its first read arrived. */
+    public function fingerprintCutoff(int $now): ?int
+    {
+        $cutoff = $now;
+        for ($shard = 0; $shard < $this->shards; ++$shard) {
+            $marker = $this->openedPath($shard);
+            clearstatcache(true, $marker);
+            if (is_file($marker)) {
+                $opened = filemtime($marker);
+                if ($opened === false) {
+                    return null;
+                }
+
+                $cutoff = min($cutoff, $opened);
+            }
+        }
+
+        return $this->sealedSegments(1) === [] ? $cutoff : null;
+    }
+
     /** Seals every old or full active shard and returns the number of rotated segments. */
     public function sealDue(int $now): int
     {

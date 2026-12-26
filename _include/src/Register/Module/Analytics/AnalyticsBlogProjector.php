@@ -121,7 +121,8 @@ final class AnalyticsBlogProjector
             ->affectedRows() > 0;
     }
 
-    public function recordEngagement(AnalyticsEvent $event): void
+    /** Only project activity into a session once its own page view exists. */
+    public function recordEngagement(AnalyticsEvent $event): bool
     {
         $updated = $this->dbLayer->update(AnalyticsSchema::PAGE_VIEW_TABLE)
             ->set('last_seen_at', 'CASE WHEN last_seen_at < :last_seen_at THEN :last_seen_at ELSE last_seen_at END')
@@ -134,10 +135,13 @@ final class AnalyticsBlogProjector
             )
             ->setParameter('scroll_depth', $event->scrollDepth)
             ->where('pageview_id = :pageview_id')->setParameter('pageview_id', $event->pageViewId)
+            ->andWhere('session_key = :session_key')->setParameter('session_key', $event->sessionKey)
+            ->andWhere('page_key = :page_key')->setParameter('page_key', $event->pageKey)
+            ->andWhere('visitor_key = :visitor_key')->setParameter('visitor_key', $event->visitorKey)
             ->execute()
             ->affectedRows();
         if ($updated < 1) {
-            return;
+            return false;
         }
 
         $state = $this->dbLayer
@@ -147,7 +151,7 @@ final class AnalyticsBlogProjector
             ->execute()
             ->fetchAssoc();
         if ($state === false) {
-            return;
+            return false;
         }
 
         foreach ([
@@ -180,6 +184,8 @@ final class AnalyticsBlogProjector
                 );
             }
         }
+
+        return true;
     }
 
     public function recordCustomEvent(AnalyticsEvent $event): void
@@ -319,13 +325,21 @@ final class AnalyticsBlogProjector
             ->setValue('last_seen_at', ':last_seen_at')->setParameter('last_seen_at', $event->occurredAt)
             ->onConflictDoNothing('page_key')
             ->execute();
-        $this->dbLayer->update(AnalyticsSchema::PAGE_METADATA_TABLE)
-            ->set('content_type', ':content_type')->setParameter('content_type', $contentType)
-            ->set('content_id', ':content_id')->setParameter('content_id', $contentId)
-            ->set('author_key', ':author_key')->setParameter('author_key', $keys[self::DIMENSION_AUTHOR] ?? '')
-            ->set('section_key', ':section_key')->setParameter('section_key', $keys[self::DIMENSION_SECTION] ?? '')
-            ->set('published_at', ':published_at')->setParameter('published_at', $publishedAt)
-            ->set('word_count', ':word_count')->setParameter('word_count', $wordCount)
+        $update = $this->dbLayer->update(AnalyticsSchema::PAGE_METADATA_TABLE);
+        foreach ([
+            'content_type' => $contentType,
+            'content_id'   => $contentId,
+            'author_key'   => $keys[self::DIMENSION_AUTHOR] ?? '',
+            'section_key'  => $keys[self::DIMENSION_SECTION] ?? '',
+            'published_at' => $publishedAt,
+            'word_count'   => $wordCount,
+        ] as $field => $value) {
+            $update->set($field, "CASE WHEN last_seen_at <= :last_seen_at THEN :$field ELSE $field END")
+                ->setParameter($field, $value);
+        }
+        $update
+            ->set('first_seen_at', 'CASE WHEN first_seen_at > :first_seen_at THEN :first_seen_at ELSE first_seen_at END')
+            ->setParameter('first_seen_at', $event->occurredAt)
             ->set('last_seen_at', 'CASE WHEN last_seen_at < :last_seen_at THEN :last_seen_at ELSE last_seen_at END')
             ->setParameter('last_seen_at', $event->occurredAt)
             ->where('page_key = :page_key')->setParameter('page_key', $event->pageKey)

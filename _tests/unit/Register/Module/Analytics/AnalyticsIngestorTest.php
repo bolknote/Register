@@ -12,14 +12,18 @@ namespace unit\Register\Module\Analytics;
 use Codeception\Test\Unit;
 use Register\Core\Pdo\DbLayerSqlite;
 use Register\Core\Pdo\SchemaBuilderInterface;
+use Register\Core\Queue\QueueExecutionBudget;
 use Register\Module\Analytics\AnalyticsEvent;
 use Register\Module\Analytics\FeedRead;
 use Register\Module\Analytics\AnalyticsBlogProjector;
 use Register\Module\Analytics\AnalyticsIngestor;
+use Register\Module\Analytics\AnalyticsMaintenanceTask;
 use Register\Module\Analytics\AnalyticsRepository;
 use Register\Module\Analytics\AnalyticsReportCache;
 use Register\Module\Analytics\AnalyticsSchema;
+use Register\Module\Analytics\AnalyticsSpool;
 use Symfony\Component\Cache\Adapter\NullAdapter;
+use Symfony\Component\Filesystem\Filesystem;
 
 final class AnalyticsIngestorTest extends Unit
 {
@@ -39,6 +43,122 @@ final class AnalyticsIngestorTest extends Unit
         $ingestor->ingest([], $reads);
         self::assertSame([['day' => '2026-08-30', 'hits' => 2, 'unique_count' => 39]],
             $db->select('day, hits, unique_count')->from('register_analytics_daily')->execute()->fetchAssocAll());
+    }
+
+    public function testMidnightCleanupWaitsForActiveAndSealedFeedReads(): void
+    {
+        [$db, $ingestor] = $this->storage();
+        $directory = sys_get_temp_dir() . '/register_feeds_' . bin2hex(random_bytes(6));
+        $spool = new AnalyticsSpool($directory, minimumSegmentAge: 10);
+        $task = new AnalyticsMaintenanceTask(new AnalyticsRepository($db), $spool, $ingestor);
+        $budget = new QueueExecutionBudget(10);
+        $time = (new \DateTimeImmutable('2026-03-26 23:59:59'))->getTimestamp();
+        $feed = new FeedRead('2026-03-26', 'feed:news', str_repeat('a', 64), 38);
+        try {
+            $spool->append([$feed], $time - 120);
+            self::assertTrue($task->runIfDue($time - 100, $budget));
+            $spool->append([$feed], $time);
+            self::assertFalse($task->runIfDue($time + 2, $budget));
+            $task->schedule($time + 2, $budget);
+            self::assertSame(['2026-03-26'], $db->select('day')->from('register_analytics_visitor')->execute()->fetchColumn());
+            self::assertSame(1, $spool->sealDue($time + 12));
+            $task->schedule($time + 12, $budget);
+            self::assertTrue($task->runIfDue($time + 12, $budget));
+            self::assertSame(['hits' => 1, 'unique_count' => 38],
+                $db->select('hits, unique_count')->from('register_analytics_daily')->execute()->fetchAssoc());
+            $task->schedule($time + 13, $budget);
+            self::assertSame([], $db->select('day')->from('register_analytics_visitor')->execute()->fetchColumn());
+        } finally {
+            (new Filesystem())->remove($directory);
+        }
+    }
+
+    public function testEngagementReceivedBeforeItsViewIsProjectedExactlyOnce(): void
+    {
+        [$db, $ingestor] = $this->storage();
+        $time = 1_788_100_000;
+        $view = $this->pageView(str_repeat('1', 32), str_repeat('a', 64), str_repeat('b', 64), '/first', $time);
+        $activity = $this->derivedEvent($view, str_repeat('2', 32), AnalyticsEvent::TYPE_ENGAGEMENT,
+            $time + 12, engagementSeconds: 12, scrollDepth: 80);
+
+        self::assertSame(1, $ingestor->ingest([$activity]));
+        self::assertSame(1, $ingestor->ingest([$view]));
+        self::assertSame(0, $ingestor->ingest([$view, $activity]));
+        foreach ([AnalyticsSchema::SESSION_TABLE, AnalyticsSchema::PAGE_VIEW_TABLE] as $table) {
+            self::assertSame(['engaged_seconds' => 12, 'max_scroll_depth' => 80, 'last_seen_at' => $time + 12],
+                $db->select('engaged_seconds, max_scroll_depth, last_seen_at')->from($table)->execute()->fetchAssoc());
+        }
+        self::assertSame(['sessions' => 1, 'bounces' => 0, 'engaged_seconds' => 12],
+            $db->select('sessions, bounces, engaged_seconds')->from(AnalyticsSchema::DAY_ROLLUP_TABLE)
+                ->where("dimension = 'global'")->execute()->fetchAssoc());
+    }
+
+    public function testDelayedNavigationMatchesChronologicalSessionAndRollups(): void
+    {
+        $time = (new \DateTimeImmutable('2026-03-26 23:59:50'))->getTimestamp();
+        $first = $this->pageView(str_repeat('1', 32), str_repeat('a', 64), str_repeat('b', 64), '/first', $time);
+        $second = AnalyticsEvent::fromArray([
+            ...$this->pageView(str_repeat('2', 32), $first->sessionKey, str_repeat('c', 64), '/second', $time + 20)->toArray(),
+            'source_key' => str_repeat('8', 64),
+        ]);
+        $activity = $this->derivedEvent($first, str_repeat('3', 32), AnalyticsEvent::TYPE_ENGAGEMENT,
+            $time + 30, engagementSeconds: 32, scrollDepth: 95);
+        $third = $this->pageView(str_repeat('4', 32), $first->sessionKey, str_repeat('d', 64), '/third', $time + 25);
+        [$ordered, $normal] = $this->storage();
+        [$reversed, $late] = $this->storage();
+        $normal->ingest([$first, $second, $third, $activity]);
+        $late->ingest([$second]);
+        $late->ingest([$activity]);
+        self::assertSame(0, $reversed->select('engaged_seconds')->from(AnalyticsSchema::SESSION_TABLE)->execute()->result());
+        $late->ingest([$first]);
+        self::assertSame($second->pageKey, $reversed->select('last_page_key')->from(AnalyticsSchema::SESSION_TABLE)->execute()->result());
+        $late->ingest([$third]);
+        self::assertSame(0, $late->ingest([$activity, $first]));
+
+        self::assertSame($ordered->select('*')->from(AnalyticsSchema::SESSION_TABLE)->execute()->fetchAssoc(),
+            $reversed->select('*')->from(AnalyticsSchema::SESSION_TABLE)->execute()->fetchAssoc());
+        foreach ([AnalyticsSchema::DAY_ROLLUP_TABLE, AnalyticsSchema::HOUR_ROLLUP_TABLE] as $table) {
+            self::assertSame(
+                $ordered->select('*')->from($table)->orderBy('bucket', 'dimension', 'dimension_key')->execute()->fetchAssocAll(),
+                $reversed->select('*')->from($table)->orderBy('bucket', 'dimension', 'dimension_key')->execute()->fetchAssocAll(),
+            );
+        }
+    }
+
+    public function testPageAndSourceKeepBothEndsOfTheBatchAndLatestMetadata(): void
+    {
+        [$db, $ingestor] = $this->storage();
+        $time = 1_788_100_000;
+        $view = $this->pageView(str_repeat('1', 32), str_repeat('a', 64), str_repeat('b', 64), '/article', $time);
+        $latest = AnalyticsEvent::fromArray([
+            ...$this->pageView(str_repeat('2', 32), $view->sessionKey, $view->pageKey, $view->path, $time + 9)->toArray(),
+            'title' => 'Updated title',
+            'properties_json' => '{"word_count":123}',
+        ]);
+        $ingestor->ingest([$latest, $view]);
+        $earlier = $this->pageView(str_repeat('3', 32), $view->sessionKey, $view->pageKey, $view->path, $time - 15);
+        foreach ([$time, $time - 15] as $first) {
+            if ($first < $time) {
+                $ingestor->ingest([$earlier]);
+            }
+            foreach ([AnalyticsSchema::PAGE_TABLE, AnalyticsSchema::SOURCE_TABLE, AnalyticsSchema::PAGE_METADATA_TABLE] as $table) {
+                self::assertSame(['first_seen_at' => $first, 'last_seen_at' => $time + 9],
+                    $db->select('first_seen_at, last_seen_at')->from($table)->execute()->fetchAssoc());
+            }
+            self::assertSame('Updated title', $db->select('title')->from(AnalyticsSchema::PAGE_TABLE)->execute()->result());
+            self::assertSame(123, $db->select('word_count')->from(AnalyticsSchema::PAGE_METADATA_TABLE)->execute()->result());
+        }
+    }
+
+    /** @return array{DbLayerSqlite, AnalyticsIngestor} */
+    private function storage(): array
+    {
+        $pdo = new \PDO('sqlite::memory:');
+        $db = new DbLayerSqlite($pdo);
+        $this->createLegacyStorage($db);
+        AnalyticsSchema::createEventStorage($db);
+        return [$db, new AnalyticsIngestor($pdo, $db, new AnalyticsRepository($db),
+            new AnalyticsReportCache(new NullAdapter()), new AnalyticsBlogProjector($db))];
     }
 
     public function testBuildsIdempotentSessionsAndRollupsInOneBatch(): void

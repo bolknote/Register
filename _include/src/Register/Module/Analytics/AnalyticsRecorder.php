@@ -77,7 +77,8 @@ final readonly class AnalyticsRecorder
             return;
         }
 
-        $day        = date('Y-m-d');
+        $now        = time();
+        $day        = date('Y-m-d', $now);
         $userAgent  = $request->headers->get('User-Agent', '') ?? '';
         $aggregator = $this->rssReaderParser->aggregator($userAgent);
         $identity   = $aggregator !== null
@@ -92,7 +93,7 @@ final readonly class AnalyticsRecorder
             $readerCount,
         );
         try {
-            $this->spool->append([$read]);
+            $this->spool->append([$read], $now);
         } catch (\Throwable $error) {
             $this->logger->warning('Unable to queue a feed read, using the database.', ['exception' => $error]);
             try {

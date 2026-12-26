@@ -62,9 +62,9 @@ final readonly class AnalyticsIngestor
             $second->receivedAt,
         ]);
 
-        /** @var array<string, true> $pages */
+        /** @var array<string, array{int, AnalyticsEvent}> $pages */
         $pages = [];
-        /** @var array<string, true> $sources */
+        /** @var array<string, array{int, AnalyticsEvent}> $sources */
         $sources = [];
         /** @var array<string, array<string, int|string|bool>|null> $sessions */
         $sessions = [];
@@ -100,26 +100,33 @@ final readonly class AnalyticsIngestor
                     continue;
                 }
 
-                if (!isset($pages[$event->pageKey])) {
-                    $this->touchPage($event);
-                    $pages[$event->pageKey] = true;
-                }
-
-                if (!isset($sources[$event->sourceKey])) {
-                    $this->touchSource($event);
-                    $sources[$event->sourceKey] = true;
-                }
+                // The batch is sorted. Keep the earliest timestamp and the latest accepted metadata.
+                $pages[$event->pageKey] = [$pages[$event->pageKey][0] ?? $event->occurredAt, $event];
+                $sources[$event->sourceKey] = [$sources[$event->sourceKey][0] ?? $event->occurredAt, $event];
 
                 if ($event->type === AnalyticsEvent::TYPE_PAGE_VIEW) {
                     $contextDimensions = $this->blogProjector->dimensions($event);
                     $this->applyPageView($event, $contextDimensions, $sessions, $rollups, $legacyHits);
+                    $activity = $this->pendingEngagement($event);
                 } elseif ($event->type === AnalyticsEvent::TYPE_ENGAGEMENT) {
-                    $contextDimensions = $this->blogProjector->dimensions($event);
-                    $this->blogProjector->recordEngagement($event);
-                    $this->applyEngagement($event, $contextDimensions, $sessions, $rollups);
-                } elseif ($event->type === AnalyticsEvent::TYPE_CUSTOM) {
+                    $activity = [$event];
+                } else {
                     $this->blogProjector->recordCustomEvent($event);
+                    continue;
                 }
+
+                foreach ($activity as $engagement) {
+                    if ($this->blogProjector->recordEngagement($engagement)) {
+                        $this->applyEngagement($engagement, $this->blogProjector->dimensions($engagement), $sessions, $rollups);
+                    }
+                }
+            }
+
+            foreach ($pages as [$firstSeen, $latest]) {
+                $this->touchPage($latest, $firstSeen);
+            }
+            foreach ($sources as [$firstSeen, $latest]) {
+                $this->touchSource($latest, $firstSeen);
             }
 
             foreach ($sessions as $session) {
@@ -221,27 +228,65 @@ final readonly class AnalyticsIngestor
             ->affectedRows() > 0;
     }
 
-    private function touchPage(AnalyticsEvent $event): void
+    /**
+     * A new logical view is inserted exactly once. Activity already in the journal for
+     * that view was received before it and could not have been projected yet.
+     *
+     * @return iterable<AnalyticsEvent>
+     */
+    private function pendingEngagement(AnalyticsEvent $view): iterable
+    {
+        $rows = $this->dbLayer->select(
+            'event_id, occurred_at, received_at, source_key, engagement_seconds, scroll_depth, properties_json',
+        )
+            ->from(AnalyticsSchema::EVENT_TABLE)
+            ->where('session_key = :session_key')->setParameter('session_key', $view->sessionKey)
+            ->andWhere('pageview_id = :pageview_id')->setParameter('pageview_id', $view->pageViewId)
+            ->andWhere('page_key = :page_key')->setParameter('page_key', $view->pageKey)
+            ->andWhere('visitor_key = :visitor_key')->setParameter('visitor_key', $view->visitorKey)
+            ->andWhere('event_type = :event_type')->setParameter('event_type', AnalyticsEvent::TYPE_ENGAGEMENT)
+            ->orderBy('occurred_at', 'received_at')
+            ->execute()
+            ->fetchAssocAll();
+        foreach ($rows as $row) {
+            yield AnalyticsEvent::fromArray([
+                ...$view->toArray(),
+                'id'                 => (string)$row['event_id'],
+                'type'               => AnalyticsEvent::TYPE_ENGAGEMENT,
+                'occurred_at'        => (int)$row['occurred_at'],
+                'millisecond'        => 0,
+                'received_at'        => (int)$row['received_at'],
+                'source_key'         => (string)$row['source_key'],
+                'engagement_seconds' => (int)$row['engagement_seconds'],
+                'scroll_depth'       => (int)$row['scroll_depth'],
+                'properties_json'    => (string)$row['properties_json'],
+            ]);
+        }
+    }
+
+    private function touchPage(AnalyticsEvent $event, int $firstSeen): void
     {
         $this->dbLayer->insert(AnalyticsSchema::PAGE_TABLE)
             ->setValue('page_key', ':page_key')->setParameter('page_key', $event->pageKey)
             ->setValue('path', ':path')->setParameter('path', $event->path)
             ->setValue('title', ':title')->setParameter('title', $event->title)
-            ->setValue('first_seen_at', ':first_seen_at')->setParameter('first_seen_at', $event->occurredAt)
+            ->setValue('first_seen_at', ':first_seen_at')->setParameter('first_seen_at', $firstSeen)
             ->setValue('last_seen_at', ':last_seen_at')->setParameter('last_seen_at', $event->occurredAt)
             ->onConflictDoNothing('page_key')
             ->execute();
 
         $this->dbLayer->update(AnalyticsSchema::PAGE_TABLE)
-            ->set('path', ':path')->setParameter('path', $event->path)
-            ->set('title', ':title')->setParameter('title', $event->title)
+            ->set('path', 'CASE WHEN last_seen_at <= :last_seen_at THEN :path ELSE path END')->setParameter('path', $event->path)
+            ->set('title', 'CASE WHEN last_seen_at <= :last_seen_at THEN :title ELSE title END')->setParameter('title', $event->title)
+            ->set('first_seen_at', 'CASE WHEN first_seen_at > :first_seen_at THEN :first_seen_at ELSE first_seen_at END')
+            ->setParameter('first_seen_at', $firstSeen)
             ->set('last_seen_at', 'CASE WHEN last_seen_at < :last_seen_at THEN :last_seen_at ELSE last_seen_at END')
             ->setParameter('last_seen_at', $event->occurredAt)
             ->where('page_key = :page_key')->setParameter('page_key', $event->pageKey)
             ->execute();
     }
 
-    private function touchSource(AnalyticsEvent $event): void
+    private function touchSource(AnalyticsEvent $event, int $firstSeen): void
     {
         $this->dbLayer->insert(AnalyticsSchema::SOURCE_TABLE)
             ->setValue('source_key', ':source_key')->setParameter('source_key', $event->sourceKey)
@@ -250,12 +295,14 @@ final readonly class AnalyticsIngestor
             ->setValue('utm_source', ':utm_source')->setParameter('utm_source', $event->utmSource)
             ->setValue('utm_medium', ':utm_medium')->setParameter('utm_medium', $event->utmMedium)
             ->setValue('utm_campaign', ':utm_campaign')->setParameter('utm_campaign', $event->utmCampaign)
-            ->setValue('first_seen_at', ':first_seen_at')->setParameter('first_seen_at', $event->occurredAt)
+            ->setValue('first_seen_at', ':first_seen_at')->setParameter('first_seen_at', $firstSeen)
             ->setValue('last_seen_at', ':last_seen_at')->setParameter('last_seen_at', $event->occurredAt)
             ->onConflictDoNothing('source_key')
             ->execute();
 
         $this->dbLayer->update(AnalyticsSchema::SOURCE_TABLE)
+            ->set('first_seen_at', 'CASE WHEN first_seen_at > :first_seen_at THEN :first_seen_at ELSE first_seen_at END')
+            ->setParameter('first_seen_at', $firstSeen)
             ->set('last_seen_at', 'CASE WHEN last_seen_at < :last_seen_at THEN :last_seen_at ELSE last_seen_at END')
             ->setParameter('last_seen_at', $event->occurredAt)
             ->where('source_key = :source_key')->setParameter('source_key', $event->sourceKey)
@@ -301,9 +348,25 @@ final readonly class AnalyticsIngestor
             }
         }
 
-        $session['pageviews']        = (int)$session['pageviews'] + 1;
-        $session['last_seen_at']     = max((int)$session['last_seen_at'], $event->occurredAt);
-        $session['last_page_key']    = $event->pageKey;
+        if ($event->occurredAt < (int)$session['started_at']) {
+            // A second view already cancelled any bounce at the old entry point.
+            foreach ($this->sessionDimensions($session) as [$dimension, $dimensionKey]) {
+                $this->addTimedDelta($rollups, (int)$session['started_at'], $dimension, $dimensionKey, sessions: -1);
+            }
+            $session['started_at']       = $event->occurredAt;
+            $session['landing_page_key'] = $event->pageKey;
+            $session['source_key']       = $event->sourceKey;
+            foreach ($this->sessionDimensions($session) as [$dimension, $dimensionKey]) {
+                $this->addTimedDelta($rollups, $event->occurredAt, $dimension, $dimensionKey, sessions: 1);
+            }
+        }
+
+        // Activity on a still-open tab can be newer than the most recent navigation.
+        if ($event->occurredAt >= (int)$session['last_seen_at'] || !$this->hasLaterView($event)) {
+            $session['last_page_key'] = $event->pageKey;
+        }
+        $session['pageviews']         = (int)$session['pageviews'] + 1;
+        $session['last_seen_at']      = max((int)$session['last_seen_at'], $event->occurredAt);
         $sessions[$event->sessionKey] = $session;
 
         $day = date('Y-m-d', $event->occurredAt);
@@ -329,6 +392,15 @@ final readonly class AnalyticsIngestor
 
         $legacyCoordinate = date('Y-m-d', $event->occurredAt) . "\0" . $event->visitorKey;
         $legacyHits[$legacyCoordinate] = ($legacyHits[$legacyCoordinate] ?? 0) + 1;
+    }
+
+    private function hasLaterView(AnalyticsEvent $event): bool
+    {
+        return (int)$this->dbLayer->select('MAX(started_at)')
+            ->from(AnalyticsSchema::PAGE_VIEW_TABLE)
+            ->where('session_key = :session_key')->setParameter('session_key', $event->sessionKey)
+            ->execute()
+            ->result() > $event->occurredAt;
     }
 
     /**
@@ -520,9 +592,10 @@ final readonly class AnalyticsIngestor
     /** @param array{table: string, bucket: string, dimension: string, dimension_key: string, views: int, sessions: int, unique_count: int, bounces: int, engaged_seconds: int} $rollup */
     private function applyRollup(array $rollup): void
     {
-        if ($rollup['bounces'] < 0) {
-            $this->decrementBounces($rollup, -$rollup['bounces']);
-            $rollup['bounces'] = 0;
+        if ($rollup['bounces'] < 0 || $rollup['sessions'] < 0) {
+            $this->decrementSessionCounts($rollup);
+            $rollup['bounces'] = max(0, $rollup['bounces']);
+            $rollup['sessions'] = max(0, $rollup['sessions']);
         }
 
         if ($rollup['views'] === 0
@@ -580,11 +653,13 @@ final readonly class AnalyticsIngestor
     }
 
     /** @param array{table: string, bucket: string, dimension: string, dimension_key: string, views: int, sessions: int, unique_count: int, bounces: int, engaged_seconds: int} $rollup */
-    private function decrementBounces(array $rollup, int $amount): void
+    private function decrementSessionCounts(array $rollup): void
     {
         $this->dbLayer->update($rollup['table'])
-            ->set('bounces', 'CASE WHEN bounces >= :amount THEN bounces - :amount ELSE 0 END')
-            ->setParameter('amount', $amount)
+            ->set('bounces', 'CASE WHEN bounces >= :bounces THEN bounces - :bounces ELSE 0 END')
+            ->setParameter('bounces', max(0, -$rollup['bounces']))
+            ->set('sessions', 'CASE WHEN sessions >= :sessions THEN sessions - :sessions ELSE 0 END')
+            ->setParameter('sessions', max(0, -$rollup['sessions']))
             ->where('bucket = :bucket')->setParameter('bucket', $rollup['bucket'])
             ->andWhere('dimension = :dimension')->setParameter('dimension', $rollup['dimension'])
             ->andWhere('dimension_key = :dimension_key')->setParameter('dimension_key', $rollup['dimension_key'])
