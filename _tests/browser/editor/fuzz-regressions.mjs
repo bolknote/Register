@@ -56,6 +56,44 @@ export async function runFuzzRegressions(browser, origin) {
     });
     const all = format => ({kind: 'format', format, nativeSelectAll: true});
     const point = (selector, offset) => ({selector, offset});
+    add('enter-before-bare-list-text', '<ol><li><blockquote><p><span>AB</span></p></blockquote>tail</li></ol>', [
+        {kind: 'enter', start: point('span', 1), collapsed: true},
+        {kind: 'type', text: 'X', keepSelection: true},
+    ], async body => {
+        assert.deepEqual(await body.locator('blockquote p').allTextContents(), ['A', 'XB']);
+        assert.equal(await body.textContent(), 'AXBtail');
+    });
+    add('strike-across-list-picture', '<ol><li>before' + picture('A') + '<p>after</p></li></ol>', {
+        kind: 'format', format: 'strike', start: point('li', 0), end: point('p', 5), backwards: true,
+    }, async body => {
+        assert.deepEqual(await body.locator('strike, s').allTextContents(), ['before', 'after']);
+        assert.equal(await body.locator('.post-picture[contenteditable]').count(), 0);
+        assert.equal(await body.locator('.post-picture > img + .post-caption').textContent(), 'Caption A');
+    });
+    add('soft-break-from-heading-to-formatted-paragraph',
+        '<h3><strong>AB</strong> tail</h3><p>old</p><pre>code</pre><p>CD<strong>EF</strong> tail</p>', [
+            {kind: 'linebreak', start: point('strong', 1), end: point('p:last-of-type', 1)},
+            {kind: 'type', text: 'X', keepSelection: true},
+        ], async body => {
+            assert.equal(await body.textContent(), 'AXDEF tail');
+            assert.equal(await body.locator('h3 br').count(), 1);
+        });
+    add('type-from-list-across-table-to-paragraph',
+        '<ul><li>First</li><li>Second<ol><li>Nested</li></ol></li><li>Third</li></ul>'
+        + '<table><tbody><tr><td><br></td><td><br></td></tr></tbody></table><p>End<strong>Keep</strong> tail</p>', [
+            {kind: 'type', text: 'X', start: point('ul > li:nth-child(2)', 0), end: point('strong', 0)},
+            {kind: 'type', text: 'Y', keepSelection: true},
+        ], async body => {
+            assert.equal(await body.textContent(), 'FirstXYKeep tail');
+            assert.equal(await body.locator('strong').textContent(), 'Keep');
+            assert.equal(await body.locator('table').count(), 0);
+        });
+    add('soft-break-at-start-of-code', '<pre>AB</pre>', {
+        kind: 'linebreak', start: point('pre', 0), collapsed: true,
+    }, async body => assert.equal(await body.locator('pre').innerText(), '\nAB'));
+    add('keep-leading-newlines-in-code', '<pre>\n\n\nAB</pre>', {
+        kind: 'type', text: 'X', start: point('pre', 2), collapsed: true,
+    }, async body => assert.equal(await body.locator('pre').textContent(), '\n\nXAB'));
     add('empty-range-before-grapheme', '<ul><li><span>e\u0301 и 🇷🇺</span></li></ul>', {
         kind: 'delete', start: {...point('li', 0), element: true}, end: point('span', 0),
     }, async body => assert.equal(await body.textContent(), 'e\u0301 и 🇷🇺'));

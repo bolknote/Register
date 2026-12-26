@@ -112,6 +112,20 @@ export async function runRecoveryRegressions(browser, origin) {
         console.log('recovery: existing text, unfinished tags and offline typing survive reload');
 
         await reset();
+        await page.getByRole('button', {name: 'Edit', exact: true}).click();
+        await edited().locator('[data-post-inplace-body]').evaluate(body => {
+            const pre = document.createElement('pre');
+            pre.textContent = '\n\ncode';
+            body.replaceChildren(pre);
+            body.dispatchEvent(new InputEvent('input', {bubbles: true}));
+        });
+        await waitForCopy();
+        await page.reload();
+        await page.getByRole('button', {name: 'Restore text'}).click();
+        assert.equal(await edited().locator('pre').textContent(), '\n\ncode');
+        console.log('recovery: blank lines at the start of a code block survive reload');
+
+        await reset();
         await page.getByRole('button', {name: 'New post', exact: true}).click();
         await edited().locator('[data-post-inplace-body]').fill('New untitled text');
         await waitForCopy();

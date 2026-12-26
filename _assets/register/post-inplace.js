@@ -3713,7 +3713,15 @@
         if (item?.tagName !== 'LI' || !state.body.contains(item) || block.closest(formattingAttachment)
             || block.querySelector('img, video, audio, [contenteditable="false"]')) return false;
         let branch = block;
-        while (branch !== item && !branch.nextElementSibling) branch = branch.parentElement;
+        // A quote can be followed by bare text directly inside the LI.
+        while (branch !== item) {
+            let next = branch.nextSibling;
+            while (next && (next instanceof Comment || (next instanceof Text && next.data.trim() === ''))) {
+                next = next.nextSibling;
+            }
+            if (next) break;
+            branch = branch.parentElement;
+        }
         if (branch === item) return false;
 
         const tail = range.cloneRange();
@@ -3804,6 +3812,74 @@
         state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: event.inputType}));
     }
 
+    // When Firefox merges a heading or list item with a later paragraph it
+    // can discard the paragraph's unselected inline siblings. Keep the
+    // insertion point at the start, even if the range spans a whole table.
+    function replaceBlockSelection(event, state) {
+        if (event.defaultPrevented || event.target !== state.body) return;
+        const lineBreak = event.inputType === 'insertLineBreak';
+        const composition = event.inputType === 'insertCompositionText';
+        if (!lineBreak && event.inputType !== 'insertText' && !composition) return;
+        if (!lineBreak && !event.data) return;
+        if (!composition && !event.cancelable) return;
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+        const range = selection.getRangeAt(0);
+        if (!rangeIsInside(state.body, range)) return;
+        const first = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+        const last = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
+        const source = 'li, h1, h2, h3, h4, h5, h6';
+        const from = first.closest(source + ', p, pre, td, th');
+        const to = last.closest('p');
+        if (!from?.matches(source) || !to || !state.body.contains(from)
+            || from.contains(to) || to.contains(from)
+            || first.closest(formattingAttachment) || last.closest(formattingAttachment)) return;
+
+        // Composition must continue natively. For cancelable input WebKit
+        // would apply the original target range a second time after deletion.
+        if (!composition) event.preventDefault();
+        const caret = range.cloneRange();
+        caret.collapse(true);
+        range.deleteContents();
+        if (from.tagName !== 'LI' && from.parentElement === to.parentElement) {
+            from.append(...to.childNodes);
+            to.remove();
+        } else if (!inlineFragmentHasContent(to)) {
+            to.remove();
+        }
+        if (composition) {
+            selectRange(state, caret);
+            return;
+        }
+        const inserted = lineBreak ? document.createElement('br') : document.createTextNode(event.data);
+        caret.insertNode(inserted);
+        caret.setStartAfter(inserted);
+        caret.collapse(true);
+        selectRange(state, caret);
+        state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: event.inputType, data: event.data}));
+    }
+
+    function nativeFormattingCommand(state, command, value) {
+        // An editable image beside a noneditable caption can be pulled into
+        // a new paragraph by Firefox's inline formatting. Keep the pair atomic.
+        const locked = [];
+        const selection = window.getSelection();
+        if (['bold', 'italic', 'strikeThrough', 'removeFormat'].includes(command) && !selection.isCollapsed) {
+            const range = selection.getRangeAt(0);
+            state.body.querySelectorAll(formattingAttachment).forEach(node => {
+                if (!node.hasAttribute('contenteditable') && range.intersectsNode(node)) {
+                    node.contentEditable = 'false';
+                    locked.push(node);
+                }
+            });
+        }
+        try {
+            return document.execCommand(command, false, value);
+        } finally {
+            locked.forEach(node => node.removeAttribute('contenteditable'));
+        }
+    }
+
     function runFormattingCommand(state, command, value = null) {
         if (state.history && (command === 'undo' || command === 'redo')) {
             return state.history[command]();
@@ -3829,7 +3905,7 @@
                 }
                 return changed;
             }
-            const changed = document.execCommand(command, false, value);
+            const changed = nativeFormattingCommand(state, command, value);
             if (command === 'removeFormat' && selectionIsInside(state.body)) {
                 // Firefox's native removeFormat does not remove our <tt> marks.
                 const range = window.getSelection().getRangeAt(0);
@@ -6768,6 +6844,8 @@
             state.history?.before(event.inputType);
             if (event.cancelable && !event.isComposing && /^delete/u.test(event.inputType)) {
                 protectSelectionDeletion(event, state);
+            } else {
+                replaceBlockSelection(event, state);
             }
         }
     }, false);

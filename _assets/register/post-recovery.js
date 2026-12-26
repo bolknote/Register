@@ -19,7 +19,7 @@
             });
     }
 
-    function cleanBody(html) {
+    function cleanBodyTemplate(html) {
         const template = document.createElement('template');
         template.innerHTML = html;
         const root = template.content;
@@ -51,8 +51,8 @@
             if (node.matches('audio, video')) node.setAttribute('controls', '');
             if (node.matches('img, source') && !node.hasAttribute('src')) node.remove();
         });
-        return template.innerHTML;
+        return template;
     }
 
-    window.RegisterPostRecovery = Object.freeze({createStore, cleanBody});
+    window.RegisterPostRecovery = Object.freeze({createStore, cleanBodyTemplate});
 })();

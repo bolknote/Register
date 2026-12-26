@@ -34,10 +34,19 @@
         });
     }
 
+    // The HTML parser consumes one LF immediately after <pre>. Compensate
+    // on detached editor copies before serializing them for another parse.
+    function preserveCodeNewlines(root) {
+        root.querySelectorAll('pre').forEach(pre => {
+            if (pre.firstChild instanceof Text && pre.firstChild.data.startsWith('\n')) pre.prepend('\n');
+        });
+    }
+
     function editableHtml(html) {
         const template = document.createElement('template');
         template.innerHTML = html;
         strip(template.content);
+        preserveCodeNewlines(template.content);
         return template.innerHTML;
     }
 
@@ -49,6 +58,7 @@
             node.replaceChildren(document.createComment(marker));
             replacements.push([`<!--${marker}-->`, source]);
         });
+        preserveCodeNewlines(root);
         let html = root.innerHTML;
         replacements.forEach(([marker, source]) => { html = html.replace(marker, () => source); });
         return html;
@@ -68,9 +78,11 @@
             node.replaceWith(document.createTextNode(token));
             return {token, original};
         });
+        preserveCodeNewlines(template.content);
+        const text = template.innerHTML;
         return {
-            text: template.innerHTML,
-            prose: replacements.reduce((text, {token}) => text.replace(token, ''), template.innerHTML),
+            text,
+            prose: replacements.reduce((text, {token}) => text.replace(token, ''), text),
             restore(result) {
                 // An editorial operation may change prose, never the embedded program.
                 if (replacements.some(({token}) => result.split(token).length !== 2)) return null;

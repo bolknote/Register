@@ -182,14 +182,18 @@
             state.history?.before();
             state.titleHistory?.before();
             state.title.textContent = snapshot.title;
-            const legacyHtml = snapshot.htmlSource === true;
-            const safeBody = legacyHtml ? snapshot.body : window.RegisterPostRecovery.cleanBody(snapshot.body);
-            const comparison = document.createElement('template');
-            comparison.innerHTML = snapshot.body;
-            window.RegisterEditorHtmlBlocks.strip(comparison.content);
-            const markupChanged = !legacyHtml && safeBody !== comparison.innerHTML;
-            if (legacyHtml) state.body.replaceChildren(window.RegisterEditorHtmlBlocks.block(snapshot.body));
-            else state.body.innerHTML = safeBody;
+            let markupChanged = false;
+            if (snapshot.htmlSource === true) {
+                state.body.replaceChildren(window.RegisterEditorHtmlBlocks.block(snapshot.body));
+            } else {
+                const safeBody = window.RegisterPostRecovery.cleanBodyTemplate(snapshot.body);
+                const comparison = document.createElement('template');
+                comparison.innerHTML = snapshot.body;
+                window.RegisterEditorHtmlBlocks.strip(comparison.content);
+                markupChanged = safeBody.innerHTML !== comparison.innerHTML;
+                // Re-parsing the sanitized markup would eat another leading LF in PRE.
+                state.body.replaceChildren(safeBody.content);
+            }
             window.RegisterEditorHtmlBlocks.strip(state.body);
             prepareEditableMedia(state.body);
             state.htmlBlocks?.prepare();
