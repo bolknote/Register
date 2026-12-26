@@ -44,7 +44,9 @@ final readonly class PostPageContextProvider
 
         $posts = [];
         $series = [];
-        $idsByTime = [];
+        $back = [];
+        $forward = [];
+        $previousId = null;
         $monthPosts = [];
         $authors = [];
         while (($row = $result->fetchAssoc()) !== false) {
@@ -63,7 +65,11 @@ final readonly class PostPageContextProvider
                 $publishedAt,
                 $slug,
             ];
-            $idsByTime[$publishedAt][] = $id;
+            if ($previousId !== null) {
+                $back[$id] = $previousId;
+                $forward[$previousId] = $id;
+            }
+            $previousId = $id;
             $monthPosts[$monthKey][$day][] = $id;
             if ($seriesName !== '') {
                 $series[$seriesName][] = $id;
@@ -79,23 +85,6 @@ final readonly class PostPageContextProvider
         }
 
         unset($postIds);
-
-        $back = [];
-        $forward = [];
-        $timeGroups = array_values($idsByTime);
-        foreach ($timeGroups as $groupIndex => $postIds) {
-            $previous = $groupIndex > 0 ? $timeGroups[$groupIndex - 1] : [];
-            $next = $timeGroups[$groupIndex + 1] ?? [];
-            foreach ($postIds as $postId) {
-                if ($previous !== []) {
-                    $back[$postId] = $previous[array_key_last($previous)];
-                }
-
-                if ($next !== []) {
-                    $forward[$postId] = $next[0];
-                }
-            }
-        }
 
         return new PostPageContextIndex(
             $posts,

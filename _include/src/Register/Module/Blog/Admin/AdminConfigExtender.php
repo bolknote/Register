@@ -83,7 +83,7 @@ readonly class AdminConfigExtender implements AdminConfigExtenderInterface
         $tagEntity = $adminConfig->findEntityByName('Tag')
             ?? throw new \LogicException('Tag admin entity is missing.');
         $tagEntity->addListener(
-            [EntityConfig::EVENT_AFTER_CREATE, EntityConfig::EVENT_AFTER_UPDATE],
+            [EntityConfig::EVENT_AFTER_CREATE, EntityConfig::EVENT_AFTER_UPDATE, EntityConfig::EVENT_AFTER_PATCH],
             function (AfterSaveEvent $_event): void {
                 $this->pageCache->invalidateAll();
             },

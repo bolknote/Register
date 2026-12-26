@@ -157,7 +157,7 @@ readonly class PostProvider
             ->setParameter('post_content_type', ContentType::POST->value)
             ->andWhere($this->visibilityCondition($editor, 'p'))
             ->setParameter('comment_content_type', ContentType::POST->value)
-            ->orderBy('create_time DESC')
+            ->orderBy('create_time DESC, p.id DESC')
             ->limit($postsNum)
             ->offset($skip)
         ;

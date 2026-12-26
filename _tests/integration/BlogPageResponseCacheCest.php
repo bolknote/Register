@@ -648,6 +648,39 @@ final class BlogPageResponseCacheCest
         $I->assertStringNotContainsString('register-deferred-recommendations', $I->grabResponse());
     }
 
+    public function inlineImportantTagChangeRefreshesNavigation(\IntegrationTester $I): void
+    {
+        $repository = $I->grabService(\Register\Content\TagRepository::class);
+        $tag = $repository->findOrCreateIdsByNames(['FeaturedTopic'])[0];
+        $post = $this->insertPost($I->grabService(DbLayer::class), 'Post', 'article');
+        $repository->replace(ContentId::post($post), [$tag]);
+        $provider = $I->grabService(BlogPlaceholderProvider::class);
+        $I->grabService(\Register\Module\Blog\Model\BlogPageCache::class)->invalidateAll();
+        $I->assertSame([], $provider->getBlogNavigationData()['tags']);
+        $I->login('admin', 'admin');
+        $I->amOnPage('https://localhost/_admin/index.php?entity=Tag&action=list');
+        $I->submitForm('form[action="?entity=Tag&action=patch&field=register_blog_important&id=' . $tag . '"]',
+            ['register_blog_important' => '1']);
+        $I->seeResponseCodeIs(200);
+        $I->assertSame(['FeaturedTopic'], array_column($provider->getBlogNavigationData()['tags'], 'title'));
+    }
+
+    public function adjacentPostsUseIdToResolveEqualPublicationTimes(\IntegrationTester $I): void
+    {
+        $db = $I->grabService(DbLayer::class);
+        $ids = [];
+        foreach (['one' => 0, 'two' => 1, 'three' => 1, 'four' => 2] as $slug => $offset) {
+            $id = $this->insertPost($db, $slug, $slug);
+            $ids[$slug] = $id;
+            $db->update(ContentSchema::TABLE_NAME)->set('published_at', ':time')->setParameter('time', 1_700_000_001 + $offset)
+                ->where('id = :id')->setParameter('id', $id)->execute();
+        }
+        $I->grabService(\Register\Module\Blog\Model\BlogPageCache::class)->invalidateAll();
+        $context = $I->grabService(\Register\Module\Blog\Model\PostPageContextProvider::class);
+        $I->assertSame('/all/three', $context->forPost($ids['two'])?->forward['link']);
+        $I->assertSame('/all/two', $context->forPost($ids['three'])?->back['link']);
+    }
+
     private function insertPost(DbLayer $dbLayer, string $title, string $slug, string $series = ''): int
     {
         $dbLayer
