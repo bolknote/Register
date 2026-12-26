@@ -71,6 +71,7 @@ final class EditorTagsCest
         if ($mysql) {
             $pdo->exec('SET SESSION group_concat_max_len=1024');
         }
+
         try {
             $I->amOnPage($url);
             $values = $I->grabFormValues('form[name="article-form"]');

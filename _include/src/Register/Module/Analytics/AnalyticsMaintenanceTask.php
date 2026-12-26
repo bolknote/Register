@@ -44,6 +44,7 @@ final readonly class AnalyticsMaintenanceTask implements OpportunisticMaintenanc
         if ($cutoff !== null) {
             $this->repository->forgetVisitorFingerprintsBefore(date('Y-m-d', $cutoff));
         }
+
         if ($this->ingestor !== null) {
             $budget->checkpoint(0.05);
             $this->ingestor->purge(

@@ -690,6 +690,7 @@ final readonly class PostInplaceController implements ControllerInterface
         if ($tagsChanged && $originalTags !== null && $originalTags !== implode(', ', $storedTagNames)) {
             return $this->error($request, 'Post has changed in another window', Response::HTTP_CONFLICT);
         }
+
         $dateChanged = $revisionDate !== $storedRevisionDate;
         $scheduleChanged = $scheduled !== $storedScheduled;
         $publicationChanged = $publicationState !== $storedPublicationState;
@@ -702,6 +703,7 @@ final readonly class PostInplaceController implements ControllerInterface
                     if ($tagsChanged && $storedTagNames !== $this->tagRepository->namesForContent($contentId)) {
                         return false;
                     }
+
                     $update = $this->dbLayer
                         ->update(ContentSchema::TABLE_NAME)
                         ->set('title', ':title')->setParameter('title', $title)

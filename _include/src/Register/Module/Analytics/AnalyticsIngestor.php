@@ -125,6 +125,7 @@ final readonly class AnalyticsIngestor
             foreach ($pages as [$firstSeen, $latest]) {
                 $this->touchPage($latest, $firstSeen);
             }
+
             foreach ($sources as [$firstSeen, $latest]) {
                 $this->touchSource($latest, $firstSeen);
             }
@@ -353,6 +354,7 @@ final readonly class AnalyticsIngestor
             foreach ($this->sessionDimensions($session) as [$dimension, $dimensionKey]) {
                 $this->addTimedDelta($rollups, (int)$session['started_at'], $dimension, $dimensionKey, sessions: -1);
             }
+
             $session['started_at']       = $event->occurredAt;
             $session['landing_page_key'] = $event->pageKey;
             $session['source_key']       = $event->sourceKey;
@@ -365,6 +367,7 @@ final readonly class AnalyticsIngestor
         if ($event->occurredAt >= (int)$session['last_seen_at'] || !$this->hasLaterView($event)) {
             $session['last_page_key'] = $event->pageKey;
         }
+
         $session['pageviews']         = (int)$session['pageviews'] + 1;
         $session['last_seen_at']      = max((int)$session['last_seen_at'], $event->occurredAt);
         $sessions[$event->sessionKey] = $session;

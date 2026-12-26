@@ -675,6 +675,7 @@ final class BlogPageResponseCacheCest
             $db->update(ContentSchema::TABLE_NAME)->set('published_at', ':time')->setParameter('time', 1_700_000_001 + $offset)
                 ->where('id = :id')->setParameter('id', $id)->execute();
         }
+
         $I->grabService(\Register\Module\Blog\Model\BlogPageCache::class)->invalidateAll();
         $context = $I->grabService(\Register\Module\Blog\Model\PostPageContextProvider::class);
         $I->assertSame('/all/three', $context->forPost($ids['two'])?->forward['link']);

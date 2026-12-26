@@ -69,6 +69,7 @@ final readonly class PostPageContextProvider
                 $back[$id] = $previousId;
                 $forward[$previousId] = $id;
             }
+
             $previousId = $id;
             $monthPosts[$monthKey][$day][] = $id;
             if ($seriesName !== '') {

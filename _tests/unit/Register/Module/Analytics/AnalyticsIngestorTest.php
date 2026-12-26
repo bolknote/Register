@@ -88,6 +88,7 @@ final class AnalyticsIngestorTest extends Unit
             self::assertSame(['engaged_seconds' => 12, 'max_scroll_depth' => 80, 'last_seen_at' => $time + 12],
                 $db->select('engaged_seconds, max_scroll_depth, last_seen_at')->from($table)->execute()->fetchAssoc());
         }
+
         self::assertSame(['sessions' => 1, 'bounces' => 0, 'engaged_seconds' => 12],
             $db->select('sessions, bounces, engaged_seconds')->from(AnalyticsSchema::DAY_ROLLUP_TABLE)
                 ->where("dimension = 'global'")->execute()->fetchAssoc());
@@ -141,10 +142,12 @@ final class AnalyticsIngestorTest extends Unit
             if ($first < $time) {
                 $ingestor->ingest([$earlier]);
             }
+
             foreach ([AnalyticsSchema::PAGE_TABLE, AnalyticsSchema::SOURCE_TABLE, AnalyticsSchema::PAGE_METADATA_TABLE] as $table) {
                 self::assertSame(['first_seen_at' => $first, 'last_seen_at' => $time + 9],
                     $db->select('first_seen_at, last_seen_at')->from($table)->execute()->fetchAssoc());
             }
+
             self::assertSame('Updated title', $db->select('title')->from(AnalyticsSchema::PAGE_TABLE)->execute()->result());
             self::assertSame(123, $db->select('word_count')->from(AnalyticsSchema::PAGE_METADATA_TABLE)->execute()->result());
         }

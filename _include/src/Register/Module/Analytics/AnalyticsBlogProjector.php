@@ -337,6 +337,7 @@ final class AnalyticsBlogProjector
             $update->set($field, "CASE WHEN last_seen_at <= :last_seen_at THEN :$field ELSE $field END")
                 ->setParameter($field, $value);
         }
+
         $update
             ->set('first_seen_at', 'CASE WHEN first_seen_at > :first_seen_at THEN :first_seen_at ELSE first_seen_at END')
             ->setParameter('first_seen_at', $event->occurredAt)

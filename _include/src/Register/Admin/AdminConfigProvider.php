@@ -1171,6 +1171,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                 if ($original === $event->data['tags'] && (string)$event->data['revision'] === (string)$oldData['column_revision']) {
                     $event->data['tags'] = implode(', ', $storedTags);
                 }
+
                 $revisionData = [...$event->data, 'tags' => $this->normalizePageTags((string)$event->data['tags'])];
                 $event->context['tags_changed'] = $revisionData['tags'] !== $storedRevisionData['column_tags'];
                 if ($event->context['tags_changed'] && \is_string($original)
@@ -1179,6 +1180,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                     $event->errorMessages[] = $this->translator->trans('Outdated version');
                     return;
                 }
+
                 foreach ($revisionFields as $name => $type) {
                     $revisionData[$name] = $type->revisionValue($event->data[$name]);
                     $storedRevisionData['column_' . $name] = $type->revisionValue($oldData['virtual_' . $name]);
@@ -1225,6 +1227,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                 if (($event->context['tags_changed'] ?? true) === false) {
                     return;
                 }
+
                 $tagStr = $event->context['tags'];
                 $tags   = array_map(trim(...), explode(',', $tagStr));
                 $tags   = array_filter($tags, static fn(string $tag): bool => $tag !== '');
@@ -1317,6 +1320,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                     if (preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $name) === 1) {
                         return;
                     }
+
                     // Imported names may contain punctuation. Only the exact
                     // name of this row can be retained without a rename.
                     $current = $event->primaryKey === null ? null : $event->dataProvider->getEntity(
