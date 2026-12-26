@@ -3786,28 +3786,38 @@
             return;
         }
         const item = first.closest('li');
-        const following = last.closest('p, h1, h2, h3, h4, h5, h6, pre');
-        if (!item || !following || item.contains(following)) return;
-        const prefix = document.createRange();
-        prefix.selectNodeContents(following); prefix.setEnd(range.endContainer, range.endOffset);
-        const contents = prefix.cloneContents();
-        if (contents.textContent !== '' || contents.querySelector('img, audio, video, br, hr, [data-post-html-source]')) return;
-        // Firefox can remove this entirely unselected following paragraph while
-        // merging the final LI. Delete exactly the Range without native merging.
-        event.preventDefault();
+        if (!item || !state.body.contains(item)) return;
+        const outer = last.closest('li');
         const deletion = range.cloneRange();
-        deletion.setEndBefore(following);
+        const caret = range.cloneRange();
+        if (outer !== item && outer?.contains(item) && state.body.contains(outer)) {
+            // Firefox can delete the parent's remaining text when merging
+            // a nested LI back into it. Track the start of the surviving suffix.
+            caret.collapse(false);
+        } else {
+            const following = last.closest('p, h1, h2, h3, h4, h5, h6, pre');
+            if (!following || item.contains(following)) return;
+            const prefix = document.createRange();
+            prefix.selectNodeContents(following); prefix.setEnd(range.endContainer, range.endOffset);
+            const contents = prefix.cloneContents();
+            if (contents.textContent !== '' || contents.querySelector('img, audio, video, br, hr, [data-post-html-source]')) return;
+            // Leave an entirely unselected following paragraph intact.
+            deletion.setEndBefore(following);
+            caret.selectNodeContents(following);
+            caret.collapse(true);
+        }
+        event.preventDefault();
         deletion.deleteContents();
         if (item.isConnected && item.textContent === '' && !item.querySelector('img, audio, video, table, hr, [data-post-html-source]')) {
             const list = item.parentElement;
             item.remove();
             if (!list.children.length) list.remove();
         }
-        const caret = document.createRange();
-        // A partial deletion leaves the item's prefix in place. Continue there,
-        // rather than moving subsequent typing into the untouched paragraph.
-        caret.selectNodeContents(item.isConnected ? item : following);
-        caret.collapse(!item.isConnected);
+        // Continue in the original item if it still has a prefix.
+        if (item.isConnected) {
+            caret.selectNodeContents(item);
+            caret.collapse(false);
+        }
         selectRange(state, caret);
         state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: event.inputType}));
     }

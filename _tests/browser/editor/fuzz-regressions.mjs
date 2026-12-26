@@ -56,6 +56,21 @@ export async function runFuzzRegressions(browser, origin) {
     });
     const all = format => ({kind: 'format', format, nativeSelectAll: true});
     const point = (selector, offset) => ({selector, offset});
+    const nestedList = '<ul><li>Outer<ol><li>Keep</li><li>Drop</li></ol>';
+    add('delete-nested-item-before-bare-parent-text', nestedList + 'tail</li></ul>', [
+        {kind: 'delete', a: 0.5, b: 1, backwards: true, edge: 'start'},
+        {kind: 'type', text: 'X', keepSelection: true},
+    ], async body => {
+        assert.deepEqual(await body.locator('ol li').allTextContents(), ['Keep']);
+        assert.equal(await body.textContent(), 'OuterKeepXtail');
+    });
+    add('backspace-into-parent-text', nestedList + '<strong>tail</strong></li></ul>', [
+        {kind: 'backspace', start: point('ol li:last-child', 0), end: point('strong', 2)},
+        {kind: 'type', text: 'X', keepSelection: true},
+    ], async body => {
+        assert.deepEqual(await body.locator('ol li').allTextContents(), ['Keep']);
+        assert.equal(await body.textContent(), 'OuterKeepXil');
+    });
     add('enter-before-bare-list-text', '<ol><li><blockquote><p><span>AB</span></p></blockquote>tail</li></ol>', [
         {kind: 'enter', start: point('span', 1), collapsed: true},
         {kind: 'type', text: 'X', keepSelection: true},
