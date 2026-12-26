@@ -390,6 +390,11 @@ async function concurrentSubmissionRegression(browser, origin) {
         await first.locator(surface).fill('Ready to send');
         await second.locator('.comment-reply').click();
         await second.locator(surface).fill('Independent unsent reply');
+        await first.reload();
+        assert.equal(await first.locator(surface).textContent(), 'Ready to send');
+        assert.equal(await first.locator('.comment-parent-id').inputValue(), '');
+        assert.equal(await second.evaluate(key => JSON.parse(localStorage.getItem(key)).text, draftKey),
+            'Independent unsent reply', 'Restoring the first tab must not overwrite the second draft');
         // The second tab reloads before a receipt confirms the first comment.
         let fields;
         await first.route('**/all/auth-example', async route => {

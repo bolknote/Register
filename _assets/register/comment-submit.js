@@ -103,19 +103,27 @@
     }
 
     function read(key) {
-        const copies = [drafts.get(key)];
-        for (const kind of ['sessionStorage', 'localStorage']) {
-            try { copies.push(JSON.parse(window[kind].getItem(prefix + key) || 'null')); } catch (_) { /* Storage may be unavailable. */ }
-        }
+        const stored = kind => {
+            try { return JSON.parse(window[kind].getItem(prefix + key) || 'null'); }
+            catch (_) { return null; }
+        };
+        const shared = stored('localStorage');
         let latest = null;
+        let tab = null;
         let latestSavedAt = -1;
-        for (const data of copies) {
+        for (const data of [drafts.get(key), stored('sessionStorage'), shared]) {
             if (typeof data?.id !== 'string' || typeof data.text !== 'string') continue;
             const savedAt = Number.isSafeInteger(data.savedAt) && data.savedAt >= 0 ? data.savedAt : 0;
             lastSavedAt = Math.max(lastSavedAt, savedAt);
-            if (savedAt > latestSavedAt) { latest = data; latestSavedAt = savedAt; }
+            if (savedAt <= latestSavedAt) continue;
+            latest = data;
+            latestSavedAt = savedAt;
+            if (data !== shared) tab = data;
         }
-        return latest;
+        // A newer shared copy that also reached sessionStorage belongs to
+        // another tab if it is missing here. Still check it before auto-send.
+        const current = latest === shared && shared?.inSession && tab?.id === shared.id ? tab : latest;
+        return {latest, current};
     }
 
     function snapshot(form) {
@@ -135,7 +143,7 @@
     function save(form, submitting = false) {
         // Observe persisted versions before assigning a new one, including after
         // a reload or a backwards clock correction. Failed writes keep old copies.
-        const previous = read(path(form));
+        const {latest: previous} = read(path(form));
         lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
         const data = {...snapshot(form), savedAt: lastSavedAt};
         if (submitting) {
@@ -159,7 +167,12 @@
         // shared copy and the pending submission in their respective tabs.
         // Retain the localStorage fallback when sessionStorage is unavailable.
         for (const kind of ['sessionStorage', 'localStorage']) {
-            try { window[kind].setItem(prefix + path(form), JSON.stringify(data)); stored = true; } catch (_) { /* Keep the live draft. */ }
+            try {
+                // If the tab's storage was full, this is its only fresh copy.
+                const copy = kind === 'localStorage' && stored ? {...data, inSession: true} : data;
+                window[kind].setItem(prefix + path(form), JSON.stringify(copy));
+                stored = true;
+            } catch (_) { /* Keep the live draft. */ }
             if (stored && submitting && previous && !sameComment(previous, data)) break;
         }
         return stored;
@@ -178,7 +191,7 @@
         if (!version || !rawPath) return;
         let key;
         try { key = decodeURIComponent(rawPath); } catch (_) { return; }
-        const latest = read(key);
+        const {latest} = read(key);
         if (drafts.get(key)?.version === version) drafts.delete(key);
         for (const kind of ['localStorage', 'sessionStorage']) {
             try {
@@ -361,10 +374,10 @@
             setUrlParameter(url, 'comment_send', null);
             history.replaceState(history.state, '', url.pathname + url.search + url.hash);
         }
-        const latest = read(path(form));
+        const {latest, current} = read(path(form));
         const confirmed = intent?.draft;
-        // Restore this tab's confirmed reply without writing over another tab's draft.
-        restore(form, confirmed ?? latest, !confirmed);
+        // Restoring this tab must not publish its older draft into shared storage.
+        restore(form, confirmed ?? current, !confirmed && current === latest);
         const parent = value(form, '.comment-parent-id');
         const link = parent && document.querySelector(`.comment-reply[data-reply-comment="${CSS.escape(parent)}"]`);
         const cancel = form.closest('.comment-form-block').querySelector('.comment-reply-cancel');
@@ -392,7 +405,7 @@
             if (!form.isConnected) return;
             if (authenticated(form) && intent.path === path(form) && source(form).value
                 && (!parent || (link?.isConnected && !link.hidden))
-                && sameComment(latest, confirmed) && sameComment(read(intent.path), confirmed)
+                && sameComment(latest, confirmed) && sameComment(read(intent.path).latest, confirmed)
                 && sameComment(snapshot(form), confirmed)) {
                 form.requestSubmit();
             } else {
