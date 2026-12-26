@@ -353,6 +353,7 @@ $renderControl = static function (
         </div>
     <?php endif; ?>
     <form name="article-form" method="POST" action="?<?= $formQueryParams ?>">
+        <input type="hidden" name="original_tags" value="<?= htmlspecialchars((string)($formData['tags'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
         <?php foreach ($form->getHiddenControls() as $control): ?>
             <?= $control->getHtml() ?>
         <?php endforeach; ?>

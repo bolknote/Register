@@ -1,6 +1,79 @@
 import assert from 'node:assert/strict';
+import {formData} from './save-tests.mjs';
+
+async function checkFeedMutation(browser, origin, action) {
+    const page = await browser.newPage({timezoneId: 'UTC'});
+    const expected = action === 'delete' ? ['8', '7'] : ['8', '9'];
+    const errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    try {
+        let submission;
+        await page.route('**/_inplace/tags', route => route.fulfill({json: {tags: []}}));
+        await page.route('**/_inplace/post/9', async route => {
+            submission = await formData(route);
+            const result = {success: true, action, message: 'Saved', live_cursor: 11};
+            if (action === 'edit') {
+                const time = Number(submission.get('published_at'));
+                Object.assign(result, {
+                    title: submission.get('title'), revision: 2, tags: [], scheduled: false, draft: false,
+                    body_html: '<div class="post body" data-post-inplace-body>' + submission.get('body') + '</div>',
+                    published_at: time, datetime: new Date(time * 1000).toISOString(), time: 'February',
+                });
+            }
+            await route.fulfill({json: result});
+        });
+        const tools = '<nav class="post-inplace-tools"><button class="post-edit-start">Edit</button></nav>';
+        const card = id => '<article class="post-card" data-post-id="' + id + '">' + id + tools + '</article>';
+        const patch = '<div class="live-post-feed" data-live-region="posts:0">' + expected.map(card).join('') + '</div>';
+        await page.route('**/_live*', route => {
+            const cursor = Number(new URL(route.request().url()).searchParams.get('cursor'));
+            return route.fulfill({json: submission && cursor === 10
+                ? {cursor: 11, patches: {'posts:0': patch}, causes: {'posts:0': [11]}, more: false}
+                : {cursor, patches: {}, causes: {}, more: false}});
+        });
+        await page.goto(origin + '/recovery.html');
+        await page.evaluate(second => {
+            const meta = document.createElement('meta');
+            meta.name = 'register-live-updates';
+            Object.assign(meta.dataset, {cursor: '10', endpoint: '/_live', regions: '["posts:0"]'});
+            document.head.append(meta);
+            const feed = document.querySelector('.live-post-feed');
+            feed.dataset.liveRegion = 'posts:0';
+            feed.insertAdjacentHTML('beforeend', second);
+            const post = feed.querySelector('article');
+            post.querySelector('.post-inplace-tools').insertAdjacentHTML('beforeend',
+                '<button class="post-delete-start" type="button">Delete</button>');
+            post.insertAdjacentHTML('beforeend', '<dialog class="post-delete-confirmation" hidden><p>Delete?</p>'
+                + '<form class="post-inplace-delete-form" action="/_inplace/post/9" method="post">'
+                + '<input type="hidden" name="inplace_action" value="delete">'
+                + '<button type="button" class="post-delete-cancel">Cancel</button>'
+                + '<button type="submit" class="post-delete-confirm">Confirm</button></form></dialog>');
+        }, card('8'));
+        await page.addScriptTag({url: origin + '/live-updates.js'});
+        await page.evaluate(() => window.RegisterLiveUpdates.reconfigure(60000));
+        if (action === 'delete') {
+            await page.locator('.post-delete-start').click();
+            await page.locator('.post-delete-confirm').click();
+        } else {
+            await page.locator('[data-post-id="9"] .post-edit-start').click();
+            await page.locator('.is-editing .post-inplace-datetime').fill('2026-02-01T12:00');
+            await page.getByRole('button', {name: 'Save', exact: true}).click();
+        }
+        await page.waitForFunction(ids => Array.from(document.querySelectorAll('.live-post-feed [data-post-id]'),
+            el => el.dataset.postId).join(',') === ids.join(','), expected, {timeout: 5000});
+        assert.equal(submission.get('inplace_action'), action);
+        assert.equal(submission.has('tags'), false, 'Changing the date must not overwrite renamed tags');
+        assert.equal(await page.evaluate(() => document.activeElement.closest('[data-post-id]')?.dataset.postId),
+            action === 'delete' ? '8' : '9', 'The live patch should restore focus without a manual blur');
+        assert.deepEqual(errors, []);
+    } finally {
+        await page.close();
+    }
+}
 
 export async function runRecoveryRegressions(browser, origin) {
+    await checkFeedMutation(browser, origin, 'edit');
+    await checkFeedMutation(browser, origin, 'delete');
     const context = await browser.newContext({timezoneId: 'Europe/Moscow'});
     const page = await context.newPage();
     const errors = [];
@@ -219,11 +292,15 @@ export async function runRecoveryRegressions(browser, origin) {
         await open('?revision=2');
         assert.match(await page.locator('.post-recovery-notice').textContent(), /newer version/u);
         assert.equal(await page.locator('[data-post-inplace-body]').textContent(), 'Server body 2');
+        await page.locator('[data-post-id="9"] [name="tags"]').evaluate(field => {
+            field.value = field.defaultValue = 'Renamed';
+        });
         await page.getByRole('button', {name: 'Restore text'}).click();
         assert.equal(await edited().locator('[name="revision"]').inputValue(), '2');
+        assert.deepEqual(await edited().locator('.post-tag-chip-label').allTextContents(), ['Renamed']);
         let submitted;
         await page.route('**/_inplace/post/9', async route => {
-            submitted = new URLSearchParams();
+            submitted = await formData(route);
             const body = route.request().postData() || '';
             assert.match(body, /name="revision"\r?\n\r?\n2/u);
             await route.fulfill({json: {
@@ -235,7 +312,7 @@ export async function runRecoveryRegressions(browser, origin) {
         });
         await edited().getByRole('button', {name: 'Save', exact: true}).click();
         await page.waitForFunction(() => !document.querySelector('.post-card.is-editing'));
-        assert.ok(submitted);
+        assert.equal(submitted.has('tags'), false, 'A text-only draft must not restore stale tag names');
         assert.equal((await copies()).length, 0);
         assert.equal(await page.locator('.post-save-check').isVisible(), true);
         assert.equal(await page.locator('.post-inplace-status.is-editor-toast, .post-inplace-status.is-error').count(), 0);

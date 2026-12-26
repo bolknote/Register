@@ -153,8 +153,7 @@ export async function runCodeBlockNavigationRegressions(browser, origin) {
         });
         await page.keyboard.press('Shift+Enter');
         await page.keyboard.type('Another code line.');
-        // WebKit natively splits PRE here, while keeping the caret/code style.
-        assert.ok((await body.locator('pre').allTextContents()).join('\n').endsWith('Another code line.'), 'Shift+Enter keeps typing in code');
+        assert.ok((await body.locator('pre').innerText()).includes('\nAnother code line.'), 'Shift+Enter keeps typing in code');
         assert.equal(await body.evaluate(() => Boolean(getSelection().anchorNode.parentElement.closest('pre'))), true);
         assert.equal(await body.locator(':scope > p').last().textContent(), '', 'An internal code line never consumes the following prose line');
     });

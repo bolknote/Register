@@ -35,8 +35,16 @@ export async function runAdminRecoveryPresenceRegressions(browser, origin) {
             const first = await open(context);
             await setBody(first, 'Independent draft in the original tab');
             const original = await first.evaluate(() => window.adminDrafts.list('9')[0]);
-            const second = await open(context);
+            const second = await context.newPage();
+            await second.route('**/admin.html?*', async route => {
+                const response = await route.fetch();
+                const body = (await response.text()).replace('name="tags" value="old"', 'name="tags" value="Renamed"');
+                await route.fulfill({response, body});
+            });
+            await second.goto(url);
+            await second.waitForFunction(() => window.adminEditorReady);
             await second.getByRole('button', {name: 'Restore draft', exact: true}).click();
+            assert.equal(await second.locator('[name="tags"]').inputValue(), 'Renamed');
             await setBody(second, 'Different draft in the restoring tab');
             assert.equal(await second.evaluate(id => window.adminDrafts.list('9').some(copy => copy.id === id), original.id), false);
 

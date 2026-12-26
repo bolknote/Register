@@ -163,6 +163,7 @@ async function pasteTags(input, scenario) {
 export async function runTagPasteRegressions(browser, origin) {
     const cases = [
         {name: 'append', value: 'alpha', start: 5, end: 5, paste: ', beta', expected: ['old', 'alpha', 'beta']},
+        {name: 'interior spaces', value: '', start: 0, end: 0, paste: 'Modern  Music, Live', expected: ['old', 'Modern  Music', 'Live']},
         {name: 'prepend', value: 'beta', start: 0, end: 0, paste: 'alpha, ', expected: ['old', 'alpha', 'beta']},
         {name: 'partial selection', value: 'alphaXXXgamma', start: 5, end: 8, paste: '; beta\n', expected: ['old', 'alpha', 'beta', 'gamma']},
         {name: 'whole selection', value: 'discard', start: 0, end: 7, paste: '#alpha; beta\nOLD, alpha', expected: ['old', 'alpha', 'beta']},

@@ -323,6 +323,30 @@
             && window.RegisterLiveUpdates?.acknowledge?.(payload.live_cursor) === true;
     }
 
+    // Let the server move or refill the feed, even while the button we
+    // focused after saving is active. User-initiated focus still locks it.
+    function focusBeforeFeedUpdate(target) {
+        if (target instanceof HTMLElement && target.isConnected) {
+            target.focus({preventScroll: true});
+            if (document.activeElement === target) {
+                target.setAttribute('data-live-restore-focus', '');
+                target.addEventListener('blur', () => target.removeAttribute('data-live-restore-focus'), {once: true});
+            }
+        }
+    }
+
+    function refreshFeed(target) {
+        // The save indicator briefly hides every button. Keep focus on the
+        // article until the feed is replaced or the buttons reappear.
+        const card = target?.closest('.post-inplace-tools[data-post-save-state]')?.closest('.post-card');
+        if (card && !card.hasAttribute('tabindex')) {
+            card.tabIndex = -1;
+            card.addEventListener('blur', () => card.removeAttribute('tabindex'), {once: true});
+        }
+        focusBeforeFeedUpdate(card || target);
+        refresh();
+    }
+
     function editErrorFor(card) {
         return card?.querySelector(':scope > .post-inplace-edit-error') || null;
     }
@@ -441,8 +465,13 @@
                 tools.dataset.postSaveState = 'returning';
                 feedback.timer = setTimeout(() => {
                     showPostSaveFeedback(card);
-                    if (card.isConnected && !editorStates.has(card) && document.activeElement === document.body) {
-                        postToolsFocusTarget(card, '.post-edit-start')?.focus({preventScroll: true});
+                    if (card.isConnected && !editorStates.has(card)) {
+                        const target = postToolsFocusTarget(card, '.post-edit-start');
+                        if (document.activeElement === card && card.hasAttribute('data-live-restore-focus')) {
+                            focusBeforeFeedUpdate(target);
+                        } else if (document.activeElement === document.body) {
+                            target?.focus({preventScroll: true});
+                        }
                     }
                 }, 180);
             }, 700);
@@ -3211,6 +3240,9 @@
     function updateEditedCard(card, form, payload, forceLiveRefresh = false, keepEditing = false) {
         const state = editorStates.get(card);
         const wasDraft = card.classList.contains('is-draft-preview');
+        const feedChanged = card.closest('.live-post-feed') && (forceLiveRefresh || wasDraft
+            || state?.originalPublishedAt !== payload.published_at
+            || card.classList.contains('is-scheduled-preview') !== payload.scheduled);
         const publishingPreview = (wasDraft || card.classList.contains('is-scheduled-preview'))
             && payload.draft === false && payload.scheduled === false && !card.closest('.live-post-feed');
         const title = state?.title || card.querySelector(':scope > .post.head [data-post-inplace-title]');
@@ -3367,18 +3399,14 @@
             else load();
             return;
         }
-        // Editing an existing card is fully represented by the local DOM update,
-        // so the matching live patch would only replace the same card again. A
-        // creation also changes the feed itself (ordering, page size and
-        // pagination), which the temporary editor card cannot reproduce. Let the
-        // authoritative feed patch run after a create instead of acknowledging it
-        // as already applied.
-        const acknowledged = !forceLiveRefresh && !wasDraft && acknowledgeLiveMutation(payload);
-        unlock();
-        if (!acknowledged) {
-            refresh();
+        const focusTarget = postToolsFocusTarget(card, '.post-edit-start');
+        if (feedChanged) {
+            refreshFeed(focusTarget);
+        } else {
+            if (forceLiveRefresh || wasDraft || !acknowledgeLiveMutation(payload)) refresh();
+            focusTarget?.focus();
         }
-        postToolsFocusTarget(card, '.post-edit-start')?.focus();
+        unlock();
         if (payload.url_changed === true && typeof payload.url === 'string') {
             window.location.assign(payload.url);
         }
@@ -3441,26 +3469,20 @@
     }
 
     function removeDeletedCard(card, payload) {
-        const acknowledged = acknowledgeLiveMutation(payload);
+        const feed = card.closest('.live-post-feed');
+        const acknowledged = !feed && acknowledgeLiveMutation(payload);
         const recoveryStore = postRecoveryStore();
         recoveryStore?.list(card.dataset.postId).forEach(record => recoveryStore.remove(record));
         closeConfirmation(card, false);
         destroyWidgets(card);
-        const feed = card.closest('.live-post-feed');
         if (feed) {
             const focusTarget = postToolsFocusTarget(card.nextElementSibling, '.post-edit-start')
                 || postToolsFocusTarget(card.previousElementSibling, '.post-edit-start')
                 || feed;
             card.remove();
-            if (!acknowledged) {
-                refresh();
-            }
-            if (focusTarget instanceof HTMLElement) {
-                if (focusTarget === feed) {
-                    focusTarget.tabIndex = -1;
-                }
-                focusTarget.focus();
-            }
+            if (focusTarget === feed) feed.tabIndex = -1;
+            refreshFeed(focusTarget);
+            unlock();
             return;
         }
 
@@ -3589,6 +3611,13 @@
             state?.recovery?.persist();
             const formData = new FormData(form);
             if (state) {
+                if (!state.creating) {
+                    if (state.tagEditor.hasChanges()) formData.set('original_tags', state.originalTags);
+                    else {
+                        formData.delete('tags');
+                        formData.delete('original_tags');
+                    }
+                }
                 formData.set('date_mode', state.autoDate ? 'now' : 'fixed');
                 if (state.floatingDate) formData.set('publication', publication || 'publish');
                 const body = parseBody('<div data-post-inplace-body>' + state.bodyField.value + '</div>');
@@ -3708,7 +3737,9 @@
         const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
         if (!range || !rangeIsInside(state.body, range)) return false;
         const node = range.commonAncestorContainer;
-        const block = (node instanceof Element ? node : node.parentElement).closest('p, h1, h2, h3, h4, h5, h6');
+        const block = (node instanceof Element ? node : node.parentElement).closest('p, h1, h2, h3, h4, h5, h6, blockquote');
+        // A pasted quote may contain inline text directly, without a paragraph.
+        if (block?.tagName === 'BLOCKQUOTE' && block.querySelector('p, div, blockquote, ul, ol, table, pre, h1, h2, h3, h4, h5, h6')) return false;
         const item = block?.closest('li, td, th, [contenteditable="false"]');
         if (item?.tagName !== 'LI' || !state.body.contains(item) || block.closest(formattingAttachment)
             || block.querySelector('img, video, audio, [contenteditable="false"]')) return false;
@@ -3825,36 +3856,44 @@
     // When Firefox merges a heading or list item with a later paragraph it
     // can discard the paragraph's unselected inline siblings. Keep the
     // insertion point at the start, even if the range spans a whole table.
-    function replaceBlockSelection(event, state) {
+    function replaceBlockSelection(event, state, softBreak = false) {
         if (event.defaultPrevented || event.target !== state.body) return;
-        const lineBreak = event.inputType === 'insertLineBreak';
+        const lineBreak = softBreak || event.inputType === 'insertLineBreak';
         const composition = event.inputType === 'insertCompositionText';
         if (!lineBreak && event.inputType !== 'insertText' && !composition) return;
         if (!lineBreak && !event.data) return;
         if (!composition && !event.cancelable) return;
         const selection = window.getSelection();
-        if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+        if (!selection || (!softBreak && selection.isCollapsed) || selection.rangeCount !== 1) return;
         const range = selection.getRangeAt(0);
         if (!rangeIsInside(state.body, range)) return;
         const first = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
         const last = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
-        const source = 'li, h1, h2, h3, h4, h5, h6';
+        const headings = 'h1, h2, h3, h4, h5, h6';
+        const source = 'li, ' + headings;
         const from = first.closest(source + ', p, pre, td, th');
         const to = last.closest('p');
-        if (!from?.matches(source) || !to || !state.body.contains(from)
-            || from.contains(to) || to.contains(from)
-            || first.closest(formattingAttachment) || last.closest(formattingAttachment)) return;
+        if (!from || !state.body.contains(from) || first.closest(formattingAttachment) || last.closest(formattingAttachment)) return;
+        // Chromium can discard the entire list when replacing a range that
+        // ends in the parent item's text after a deeply nested list.
+        const item = first.closest('li');
+        const outer = last.closest('li');
+        const nested = item && outer && item !== outer && outer.contains(item) && state.body.contains(outer);
+        const merge = from.matches(source) && to && !from.contains(to) && !to.contains(from);
+        const inside = softBreak && from.matches('pre, ' + headings) && from.contains(last);
+        if (!inside && !nested && !merge) return;
 
         // Composition must continue natively. For cancelable input WebKit
         // would apply the original target range a second time after deletion.
         if (!composition) event.preventDefault();
+        if (softBreak) state.history?.before('insertLineBreak');
         const caret = range.cloneRange();
         caret.collapse(true);
         range.deleteContents();
-        if (from.tagName !== 'LI' && from.parentElement === to.parentElement) {
+        if (merge && from.tagName !== 'LI' && from.parentElement === to.parentElement) {
             from.append(...to.childNodes);
             to.remove();
-        } else if (!inlineFragmentHasContent(to)) {
+        } else if (merge && !inlineFragmentHasContent(to)) {
             to.remove();
         }
         if (composition) {
@@ -3865,8 +3904,15 @@
         caret.insertNode(inserted);
         caret.setStartAfter(inserted);
         caret.collapse(true);
+        if (inside) {
+            const tail = caret.cloneRange();
+            tail.setEnd(from, from.childNodes.length);
+            if (!inlineFragmentHasContent(tail.cloneContents())) inserted.after(document.createElement('br'));
+        }
         selectRange(state, caret);
-        state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: event.inputType, data: event.data}));
+        state.body.dispatchEvent(new InputEvent('input', {
+            bubbles: true, inputType: lineBreak ? 'insertLineBreak' : event.inputType, data: event.data,
+        }));
     }
 
     function nativeFormattingCommand(state, command, value) {
@@ -6366,6 +6412,12 @@
             return true;
         }
 
+        // WebKit can report Shift+Enter as insertParagraph. Preserve the
+        // heading or code block before the native command splits it in two.
+        if (event.key === 'Enter' && event.shiftKey && !modifier && !event.altKey && event.target === state.body) {
+            replaceBlockSelection(event, state, true);
+            if (event.defaultPrevented) return true;
+        }
         if (state.body.contains(event.target) && exitStyledBlockOnEnter(event, state)) {
             return true;
         }

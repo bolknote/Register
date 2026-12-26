@@ -56,6 +56,25 @@ export async function runFuzzRegressions(browser, origin) {
     });
     const all = format => ({kind: 'format', format, nativeSelectAll: true});
     const point = (selector, offset) => ({selector, offset});
+    add('replace-deep-list-through-parent-text',
+        '<p>TOP</p><ul><li><ul><li><ul><li>AB</li></ul></li></ul><strong>EF</strong></li></ul>', [
+            {kind: 'type', text: 'X', start: point('li li li', 0), end: point('strong', 0), backwards: true},
+            {kind: 'type', text: 'Y', keepSelection: true},
+        ], async body => {
+            assert.equal(await body.textContent(), 'TOPXYEF');
+            assert.equal(await body.locator('strong').textContent(), 'EF');
+        });
+    add('replace-deep-list-before-bare-text',
+        '<p>TOP</p><ul><li><ul><li><ul><li>AB</li></ul></li></ul>EF</li></ul>',
+        {kind: 'type', text: 'x', a: 0.4, b: 0.9, edge: 'start'},
+        async body => assert.equal(await body.textContent(), 'TOPxEF'));
+    add('enter-in-bare-list-quote', '<ol><li><blockquote>A<strong>B</strong></blockquote><ul><li>C</li></ul></li></ol>', [
+        {kind: 'enter', start: point('strong', 0), collapsed: true},
+        {kind: 'type', text: 'X', keepSelection: true},
+    ], async body => {
+        assert.deepEqual(await body.locator('li > blockquote').allTextContents(), ['A', 'XB']);
+        assert.equal(await body.textContent(), 'AXBC');
+    });
     const nestedList = '<ul><li>Outer<ol><li>Keep</li><li>Drop</li></ol>';
     add('delete-nested-item-before-bare-parent-text', nestedList + 'tail</li></ul>', [
         {kind: 'delete', a: 0.5, b: 1, backwards: true, edge: 'start'},
@@ -85,14 +104,13 @@ export async function runFuzzRegressions(browser, origin) {
         assert.equal(await body.locator('.post-picture[contenteditable]').count(), 0);
         assert.equal(await body.locator('.post-picture > img + .post-caption').textContent(), 'Caption A');
     });
-    // macOS WebKit can split the block on Shift+Enter. Check the actual
-    // line break and caret position across both native DOM representations.
     add('soft-break-from-heading-to-formatted-paragraph',
         '<h3><strong>AB</strong> tail</h3><p>old</p><pre>code</pre><p>CD<strong>EF</strong> tail</p>', [
             {kind: 'linebreak', start: point('strong', 1), end: point('p:last-of-type', 1)},
             {kind: 'type', text: 'X', keepSelection: true},
         ], async body => {
-            assert.equal((await body.locator('h3').allInnerTexts()).join('\n'), 'A\nXDEF tail');
+            assert.equal(await body.locator('h3').innerText(), 'A\nXDEF tail');
+            assert.equal(await body.locator('h3 br').count(), 1);
         });
     add('type-from-list-across-table-to-paragraph',
         '<ul><li>First</li><li>Second<ol><li>Nested</li></ol></li><li>Third</li></ul>'
@@ -106,7 +124,11 @@ export async function runFuzzRegressions(browser, origin) {
         });
     add('soft-break-at-start-of-code', '<pre>AB</pre>', {
         kind: 'linebreak', start: point('pre', 0), collapsed: true,
-    }, async body => assert.equal((await body.locator('pre').allInnerTexts()).join(''), '\nAB'));
+    }, async body => assert.equal(await body.locator('pre').innerText(), '\nAB'));
+    add('soft-break-in-code', '<pre>AB</pre>', [
+        {kind: 'linebreak', start: point('pre', 1), collapsed: true},
+        {kind: 'type', text: 'X', keepSelection: true},
+    ], async body => assert.equal(await body.locator('pre').innerText(), 'A\nXB'));
     add('keep-leading-newlines-in-code', '<pre>\n\n\nAB</pre>', {
         kind: 'type', text: 'X', start: point('pre', 2), collapsed: true,
     }, async body => assert.equal(await body.locator('pre').textContent(), '\n\nXAB'));
@@ -151,9 +173,7 @@ export async function runFuzzRegressions(browser, origin) {
             {kind: 'linebreak', start: point('strong', 1), collapsed: true},
             {kind: 'type', text: 'X', keepSelection: true},
         ], async body => {
-            // WebKit can produce two headings where Chromium inserts a BR.
-            const lines = (await body.locator('h2').allInnerTexts()).join('\n');
-            assert.equal(lines, 'A\nXB');
+            assert.equal(await body.locator('h2').innerText(), 'A\nXB');
             assert.equal(await body.locator('ol').textContent(), 'AXBC');
         });
     add('enter-preserves-marked-text-and-anchors',

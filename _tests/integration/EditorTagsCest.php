@@ -13,6 +13,87 @@ use Register\Live\LiveUpdateRepository;
 
 final class EditorTagsCest
 {
+    public function textOnlySaveKeepsRenamedTagAndStaleTagChangesConflict(\IntegrationTester $I): void
+    {
+        [$id, $url, $values] = $this->post($I, 'Animal');
+        $repository = $I->grabAdminService(TagRepository::class);
+        $tagId = $repository->findOrCreateIdsByNames(['Animal'])[0];
+        $this->rename($I, $tagId, 'Fauna');
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => 'Animal, Plants']);
+        $I->seeResponseCodeIs(409);
+        $I->sendAjaxPostRequest($url, [...$values, 'body' => '<p>Updated.</p>']);
+        $I->seeResponseCodeIs(200);
+        $I->assertSame(['Fauna'], $this->storedPost($I, $id)['tags']);
+        $I->assertSame([$tagId], array_column($repository->findForContent([ContentId::post($id)])['post:' . $id], 'id'));
+        $I->assertNull($repository->findBySlug('Animal-2'));
+    }
+
+    public function tagSpacingSurvivesAddingAnotherTag(\IntegrationTester $I): void
+    {
+        [$id, $url] = $this->post($I, 'Modern  Music');
+        $I->amOnPage('https://localhost/');
+        $values = $I->grabFormValues('.post-card[data-post-id="' . $id . '"] > .post-inplace-edit-form');
+        $I->assertSame('Modern  Music', $values['tags']);
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => $values['tags'] . ', Live']);
+        $I->seeResponseCodeIs(200);
+        $I->assertSame(['Modern  Music', 'Live'], $this->storedPost($I, $id)['tags']);
+    }
+
+    public function existingPunctuationMayBeRetainedButNotIntroducedByRenaming(\IntegrationTester $I): void
+    {
+        $I->login('admin', 'admin');
+        $repository = $I->grabAdminService(TagRepository::class);
+        $id = $repository->findOrCreateIdsByNames(['C++'])[0];
+        $url = 'https://localhost/_admin/index.php?entity=Tag&action=edit&id=' . $id;
+        $I->amOnPage($url);
+        $values = $I->grabFormValues('.edit-content > form');
+        $I->sendAjaxPostRequest($url, [...$values, 'description' => 'New description']);
+        $I->seeResponseCodeIs(200);
+        $I->sendAjaxPostRequest($url, [...$values, 'name' => 'New++']);
+        $I->seeResponseCodeIs(422);
+        $I->assertSame('New description', $repository->findBySlug('C++')?->description);
+    }
+
+    public function pageTitleSavePreservesAllTagBindingsDespiteSqlLimitsAndRenames(\IntegrationTester $I): void
+    {
+        $I->login('admin', 'admin');
+        $db = $I->grabAdminService(DbLayer::class);
+        $repository = $I->grabAdminService(TagRepository::class);
+        $pdo = $I->grabAdminService(\PDO::class);
+        $id = (int)$db->select('id')->from(ContentSchema::TABLE_NAME)
+            ->where("content_type = 'page'")->andWhere('parent_id IS NULL')->execute()->result();
+        $contentId = ContentId::page($id);
+        $names = array_map(static fn(int $i): string => str_repeat(chr(65 + $i), 130), range(0, 9));
+        $ids = $repository->findOrCreateIdsByNames($names);
+        $repository->replace($contentId, $ids);
+        $mysql = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $url = 'https://localhost/_admin/index.php?entity=Article&action=edit&id=' . $id;
+        if ($mysql) {
+            $pdo->exec('SET SESSION group_concat_max_len=1024');
+        }
+        try {
+            $I->amOnPage($url);
+            $values = $I->grabFormValues('form[name="article-form"]');
+            $I->assertSame(implode(', ', $names), $values['tags']);
+            $this->rename($I, $ids[0], 'New name');
+            $I->sendAjaxPostRequest($url, [...$values, 'title' => 'New title']);
+            $I->seeResponseCodeIs(200);
+            $I->assertSame($ids, array_column($repository->findForContent([$contentId])[(string)$contentId], 'id'));
+        } finally {
+            if ($mysql) {
+                $pdo->exec('SET SESSION group_concat_max_len=DEFAULT');
+            }
+        }
+    }
+
+    private function rename(\IntegrationTester $I, int $tagId, string $name): void
+    {
+        $url = 'https://localhost/_admin/index.php?entity=Tag&action=edit&id=' . $tagId;
+        $I->amOnPage($url);
+        $I->sendAjaxPostRequest($url, [...$I->grabFormValues('.edit-content > form'), 'name' => $name]);
+        $I->seeResponseCodeIs(200);
+    }
+
     public function suggestedNamesWithPunctuationReuseExistingTagsOnPosts(\IntegrationTester $I): void
     {
         $repository = $I->grabService(TagRepository::class);

@@ -9,7 +9,7 @@
 function normalizeTag(value) {
     return String(value)
         .replace(/^\s*#+\s*/u, '')
-        .replace(/\s+/gu, ' ')
+        .replace(/[^\S ]+/gu, ' ')
         .trim();
 }
 

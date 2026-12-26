@@ -600,7 +600,10 @@ final readonly class PostInplaceController implements ControllerInterface
 
         $publishedAt = $dateMode === 'now' ? time() : $this->publishedAt($request, $storedPublishedAt);
         $tagNames       = $storedTagNames;
-        if ($request->request->has('tags')) {
+        $originalTags = $request->request->get('original_tags');
+        if ($request->request->has('tags')
+            && ($request->request->get('tags') !== $originalTags || $submittedRevision !== (int)$post['revision'])
+        ) {
             $submittedTags = $request->request->get('tags');
             $tagNames      = \is_string($submittedTags) ? $this->parseTags($submittedTags) : null;
             if ($tagNames === null) {
@@ -684,6 +687,9 @@ final readonly class PostInplaceController implements ControllerInterface
         }
 
         $tagsChanged = $normalizedTagNames !== $normalizedStoredTagNames;
+        if ($tagsChanged && $originalTags !== null && $originalTags !== implode(', ', $storedTagNames)) {
+            return $this->error($request, 'Post has changed in another window', Response::HTTP_CONFLICT);
+        }
         $dateChanged = $revisionDate !== $storedRevisionDate;
         $scheduleChanged = $scheduled !== $storedScheduled;
         $publicationChanged = $publicationState !== $storedPublicationState;
@@ -691,7 +697,11 @@ final readonly class PostInplaceController implements ControllerInterface
         $liveCursor = null;
         if ($revision->contentChanged) {
             try {
-                $write = function () use ($request, $contentId, $postId, $title, $slug, $metadata, $body, $publishedAt, $scheduled, $isDraft, $autoDate, $dateChanged, $scheduleChanged, $publicationChanged, $tagNames, $tagsChanged, $revision, $submittedRevision, $editor, &$orphanMedia, &$liveCursor): bool {
+                $write = function () use ($request, $contentId, $postId, $title, $slug, $metadata, $body, $publishedAt, $scheduled, $isDraft, $autoDate, $dateChanged, $scheduleChanged, $publicationChanged, $tagNames, $tagsChanged, $storedTagNames, $revision, $submittedRevision, $editor, &$orphanMedia, &$liveCursor): bool {
+                    // Tag renames do not change the post revision. Recheck under the editorial lock.
+                    if ($tagsChanged && $storedTagNames !== $this->tagRepository->namesForContent($contentId)) {
+                        return false;
+                    }
                     $update = $this->dbLayer
                         ->update(ContentSchema::TABLE_NAME)
                         ->set('title', ':title')->setParameter('title', $title)
@@ -1101,7 +1111,7 @@ final readonly class PostInplaceController implements ControllerInterface
 
         foreach ($parts as $part) {
             $tag = preg_replace('/^\s*#+\s*/u', '', $part);
-            $tag = preg_replace('/\s+/u', ' ', $tag ?? '');
+            $tag = preg_replace('/[^\S ]+/u', ' ', $tag ?? '');
             $tag = trim($tag ?? '');
             if ($tag === '') {
                 continue;

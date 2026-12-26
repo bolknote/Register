@@ -36,7 +36,7 @@
 
     function isLocked(region) {
         const active = document.activeElement;
-        return (active instanceof Element && region.contains(active))
+        return (active instanceof Element && region.contains(active) && !active.hasAttribute('data-live-restore-focus'))
             || region.matches('[data-live-lock]')
             || region.querySelector(
                 '[data-live-lock], .comment-form-block, .is-editing, .is-confirming, [aria-busy="true"]',
@@ -127,9 +127,19 @@
         }
 
         localizeTimesBeforeInsertion(replacement);
+        const active = document.activeElement;
+        const restoreFocus = active && current.contains(active) && active.hasAttribute('data-live-restore-focus');
+        const postId = restoreFocus && active.closest('[data-post-id]')?.dataset.postId;
         destroyWidgets(current);
         current.replaceWith(replacement);
         enhanceWidgets(replacement);
+        if (restoreFocus) {
+            const card = Array.from(replacement.querySelectorAll('[data-post-id]')).find(el => el.dataset.postId === postId);
+            const button = card && Array.from(card.querySelectorAll('.post-tools-menu-toggle, .post-edit-start'))
+                .find(el => el.getClientRects().length > 0);
+            if (!button) replacement.tabIndex = -1;
+            (button || replacement).focus({preventScroll: true});
+        }
 
         return true;
     }

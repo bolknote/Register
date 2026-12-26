@@ -80,6 +80,7 @@
                 title: state.title.textContent || '',
                 body: editableBodyHtml({...state, body}),
                 tags: state.tagEditor.snapshot(),
+                tagsChanged: state.creating || state.tagEditor.hasChanges(),
                 date: state.autoDate ? '' : state.dateInput.value,
                 autoDate: state.autoDate === true,
                 slug: state.form.elements.namedItem('slug')?.value || '',
@@ -151,6 +152,7 @@
             state.recovery = {
                 id,
                 persist,
+                schedule,
                 hasStored: () => stored !== null,
                 restored(record) { restored = record; return persist(); },
                 stop(discard = false) {
@@ -197,7 +199,7 @@
             window.RegisterEditorHtmlBlocks.strip(state.body);
             prepareEditableMedia(state.body);
             state.htmlBlocks?.prepare();
-            state.tagEditor.restore(snapshot.tags);
+            if (snapshot.tagsChanged !== false) state.tagEditor.restore(snapshot.tags);
             state.autoDate = state.floatingDate && snapshot.autoDate === true;
             if (!state.autoDate && snapshot.autoDate !== true) state.dateInput.value = snapshot.date;
             updateDateClock?.(state);

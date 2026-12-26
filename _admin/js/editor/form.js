@@ -68,12 +68,15 @@ export function initArticleEditForm(eForm, statusData, sEntityName, sTextareaNam
         document.dispatchEvent(new Event('save_article_start.register'));
         let submittedSnapshot;
 
-        function successHandler(nextStatusData) {
+        function successHandler(nextStatusData, formData) {
             editorDeps.PopupMessages.hide(sLowerEntityName + '-save');
             Changes.markSaved(submittedSnapshot, nextStatusData['revision']);
             document.dispatchEvent(new Event('save_article_end.register'));
 
             eForm.elements['revision'].value = nextStatusData['revision'];
+            if (eForm.elements.original_tags && formData.has('tags')) {
+                eForm.elements.original_tags.value = formData.get('tags');
+            }
             statusData = nextStatusData;
             decorateForm(statusData);
         }
@@ -150,7 +153,7 @@ export function initArticleEditForm(eForm, statusData, sEntityName, sTextareaNam
             }
 
             if (response.ok && data && data.revision != null) {
-                successHandler(data);
+                successHandler(data, formData);
             } else {
                 errorHandler(data);
             }

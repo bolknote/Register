@@ -81,6 +81,12 @@ final readonly class TagRepository
         return $result;
     }
 
+    /** @return list<string> */
+    public function namesForContent(ContentId $id): array
+    {
+        return array_map(static fn(Tag $tag): string => $tag->name, $this->findForContent([$id])[(string)$id]);
+    }
+
     /**
      * Only new names are subject to the editor's character restrictions.
      * @param list<string> $names

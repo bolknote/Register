@@ -63,9 +63,21 @@ async function replayCreatedDraft(browser, origin, matched) {
         assert.equal(changes.get('revision'), '2');
         assert.equal(changes.get('body'), 'Revision from another tab. Last edit.');
         assert.equal(changes.get('title'), 'Revised title');
-        assert.equal(changes.get('tags'), 'revised');
+        assert.deepEqual(await card.locator('.post-tag-chip-label').allTextContents(), ['revised']);
+        assert.equal(changes.has('tags'), false, 'A text-only save leaves the current tag links intact');
         assert.equal(changes.get('slug'), 'saved-draft');
-        await edit.fulfill({json: response(changes, false, true, 3)});
+        await edit.fulfill({json: {...response(changes, false, true, 3),
+            tags: [{name: 'Renamed', url: '/tags/revised/'}]}});
+        await page.waitForFunction(() => !document.querySelector('[data-post-save-state]'));
+        assert.deepEqual(await card.locator('.post-tag-chip-label').allTextContents(), ['Renamed']);
+        await card.locator('.post-tags-text-input').fill('Extra');
+        await save.click();
+        const append = await requests.next();
+        const withTags = await formData(append);
+        assert.equal(withTags.get('tags'), 'Renamed, Extra');
+        assert.equal(withTags.get('original_tags'), 'Renamed');
+        await append.fulfill({json: {...response(withTags, false, true, 4),
+            tags: [{name: 'Renamed', url: '/tags/revised/'}, {name: 'Extra', url: '/tags/extra/'}]}});
     } finally { await page.close(); }
 }
 

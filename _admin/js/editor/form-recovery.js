@@ -65,7 +65,9 @@ export function createFormRecovery(form, options, onRestore) {
             if (record) store.remove(record);
             record = null;
         } else {
-            const next = {version: 1, id, target: options.target, revision, savedAt: Date.now(), snapshot: current};
+            const tags = entries => entries.find(([name]) => name === 'tags')?.[1];
+            const next = {version: 1, id, target: options.target, revision, savedAt: Date.now(), snapshot: current,
+                tagsChanged: tags(current) !== tags(saved)};
             if (!store.save(next)) {
                 unavailable = true;
                 render();
@@ -95,6 +97,10 @@ export function createFormRecovery(form, options, onRestore) {
             values.get(name).push(value);
         });
         fields.forEach(field => {
+            if (field.name === 'tags' && copy.tagsChanged === false) {
+                field.value = saved.find(([name]) => name === 'tags')?.[1] ?? '';
+                return;
+            }
             const entries = values.get(field.name) || [];
             if (['checkbox', 'radio'].includes(field.type)) field.checked = entries.includes(field.value);
             else if (field.matches('select')) Array.from(field.options).forEach(option => { option.selected = entries.includes(option.value); });

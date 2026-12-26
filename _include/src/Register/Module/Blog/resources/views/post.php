@@ -75,6 +75,7 @@ $analyticsSection = (string)($tagNames[0] ?? '');
     <input name="published_at" type="hidden" value="<?php echo (int)$create_time; ?>">
     <input name="uploaded_media_ids" type="hidden" value="">
 <?php if (!$isCreating): ?>
+    <input name="original_tags" type="hidden" value="<?php echo register_htmlencode(implode(', ', $tagNames)); ?>">
     <input name="slug" type="hidden" value="<?php echo register_htmlencode((string)($url ?? '')); ?>">
 <?php endif; ?>
     <input type="hidden" name="inplace_action" value="<?php echo $isCreating ? 'create' : 'edit'; ?>">

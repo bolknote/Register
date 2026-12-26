@@ -22,7 +22,6 @@ use Register\Content\Admin\RevisionTrackedVirtualFieldType;
 use Register\Content\ContentSchema;
 use Register\Content\ContentTagSchema;
 use Register\Content\ContentType;
-use Register\Content\Tag;
 use Register\Content\TagRepository;
 use Register\Live\LiveUpdateRepository;
 use Register\Url\ContentSlugService;
@@ -47,7 +46,6 @@ use Register\AdminYard\Event\BeforeSaveEvent;
 use Register\AdminYard\Translator;
 use Register\AdminYard\Validator\Length;
 use Register\AdminYard\Validator\NotBlank;
-use Register\AdminYard\Validator\Regex;
 use Register\Admin\Controller\CommentControllerFactory;
 use Register\Admin\Controller\UserController;
 use Register\Admin\Validator\IntegerRange;
@@ -1085,8 +1083,10 @@ class AdminConfigProvider implements StatefulServiceInterface
             )
             ->addListener([EntityConfig::EVENT_AFTER_EDIT_FETCH], function (AfterLoadEvent $event): void {
                 if (\is_array($event->data)) {
-                    // Convert NULL to an empty string when the edit form is filled with current data
-                    $event->data['virtual_tags'] = (string)$event->data['virtual_tags'];
+                    // GROUP_CONCAT is suitable for the list preview only. MySQL may
+                    // silently truncate it, even in the middle of a tag name.
+                    $id = ContentId::page((int)$event->data['column_id']);
+                    $event->data['virtual_tags'] = implode(', ', $this->tagRepository->namesForContent($id));
                 }
             })
             ->addListener(EntityConfig::EVENT_BEFORE_EDIT_RENDER, function (BeforeRenderEvent $event): void {
@@ -1163,11 +1163,22 @@ class AdminConfigProvider implements StatefulServiceInterface
                 }
 
                 $contentId = ContentId::page($articleId);
-                $storedTags = $this->tagRepository->findForContent([$contentId]);
-                $storedRevisionData = [...$oldData, 'column_tags' => array_map(
-                    static fn(Tag $tag): string => mb_strtolower($tag->name), $storedTags[(string)$contentId],
-                )];
+                $storedTags = $this->tagRepository->namesForContent($contentId);
+                $original = $this->requestStack->getCurrentRequest()?->request->get('original_tags');
+                $storedRevisionData = [...$oldData, 'column_tags' => array_map(mb_strtolower(...), $storedTags)];
+                // A rename keeps the page revision. A different revision may
+                // instead reflect an explicit change to the set of linked tags.
+                if ($original === $event->data['tags'] && (string)$event->data['revision'] === (string)$oldData['column_revision']) {
+                    $event->data['tags'] = implode(', ', $storedTags);
+                }
                 $revisionData = [...$event->data, 'tags' => $this->normalizePageTags((string)$event->data['tags'])];
+                $event->context['tags_changed'] = $revisionData['tags'] !== $storedRevisionData['column_tags'];
+                if ($event->context['tags_changed'] && \is_string($original)
+                    && $this->normalizePageTags($original) !== $storedRevisionData['column_tags']
+                ) {
+                    $event->errorMessages[] = $this->translator->trans('Outdated version');
+                    return;
+                }
                 foreach ($revisionFields as $name => $type) {
                     $revisionData[$name] = $type->revisionValue($event->data[$name]);
                     $storedRevisionData['column_' . $name] = $type->revisionValue($oldData['virtual_' . $name]);
@@ -1211,6 +1222,9 @@ class AdminConfigProvider implements StatefulServiceInterface
                 unset($event->data['tags']);
             })
             ->addListener([EntityConfig::EVENT_AFTER_UPDATE, EntityConfig::EVENT_AFTER_CREATE], function (AfterSaveEvent $event): void {
+                if (($event->context['tags_changed'] ?? true) === false) {
+                    return;
+                }
                 $tagStr = $event->context['tags'];
                 $tags   = array_map(trim(...), explode(',', $tagStr));
                 $tags   = array_filter($tags, static fn(string $tag): bool => $tag !== '');
@@ -1294,15 +1308,24 @@ class AdminConfigProvider implements StatefulServiceInterface
                     validators: [
                         new NotBlank(),
                         new Length(max: TagRepository::MAX_NAME_LENGTH),
-                        (static function (): \Register\AdminYard\Validator\Regex {
-                            $r          = new Regex('#^[\p{L}\p{N}_\- !\.]*$#u');
-                            $r->message = 'Tag name must contain only letters, numbers and spaces';
-                            return $r;
-                        })(),
                     ],
                     sortable: true,
                     actionOnClick: 'edit'
                 ))
+                ->addListener([EntityConfig::EVENT_BEFORE_CREATE, EntityConfig::EVENT_BEFORE_UPDATE], function (BeforeSaveEvent $event): void {
+                    $name = (string)$event->data['name'];
+                    if (preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $name) === 1) {
+                        return;
+                    }
+                    // Imported names may contain punctuation. Only the exact
+                    // name of this row can be retained without a rename.
+                    $current = $event->primaryKey === null ? null : $event->dataProvider->getEntity(
+                        $this->dbPrefix . 'tags', ['id' => 'int', 'name' => 'string'], [], [], $event->primaryKey,
+                    );
+                    if (($current['column_name'] ?? null) !== $name) {
+                        $event->errorMessages[] = $this->translator->trans('Tag name must contain only letters, numbers and spaces');
+                    }
+                })
                 ->addField(new FieldConfig(
                     name: 'used_in_articles',
                     label: $this->translator->trans('Used in pages'),

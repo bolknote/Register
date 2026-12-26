@@ -12,7 +12,7 @@
             for (const part of String(value).split(/[,;\n]+/u)) {
                 const tag = part
                     .replace(/^\s*#+\s*/u, '')
-                    .replace(/\s+/gu, ' ')
+                    .replace(/[^\S ]+/gu, ' ')
                     .trim();
                 if (tag === '') {
                     continue;
@@ -132,6 +132,8 @@
                 state.tagsDirty = true;
                 clearError(state.form);
                 clearStatus(state.card);
+                // Chip removal and intercepted paste don't emit native input events.
+                state.recovery?.schedule();
             }
 
             function syncSurface() {
@@ -170,7 +172,7 @@
                     return;
                 }
 
-                const query = input.value.replace(/\s+/gu, ' ').trim().toLocaleLowerCase();
+                const query = input.value.replace(/[^\S ]+/gu, ' ').trim().toLocaleLowerCase();
                 const selected = new Set(tags.map((tag) => tag.toLocaleLowerCase()));
                 matches = suggestions
                     .filter((tag) => {
@@ -400,7 +402,13 @@
                     || tags.length !== originalTags.length
                     || tags.some((tag, index) => tag !== originalTags[index]),
                 sync: () => commit() ? [...tags] : null,
-                markSaved: () => { originalTags = [...tags]; },
+                markSaved: () => {
+                    // Tag names may have changed independently while this draft was open.
+                    tags = parseTags(state.originalTags) || [];
+                    tags.forEach(tag => existing.add(tag.toLocaleLowerCase()));
+                    originalTags = [...tags];
+                    render();
+                },
                 snapshot: () => [...tags, input.value].filter(Boolean).join(', '),
                 restore: value => {
                     const parsed = normalizeTags(value, existing);
