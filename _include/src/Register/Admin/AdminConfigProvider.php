@@ -1164,7 +1164,8 @@ class AdminConfigProvider implements StatefulServiceInterface
 
                 $contentId = ContentId::page($articleId);
                 $storedTags = $this->tagRepository->namesForContent($contentId);
-                $original = $this->requestStack->getCurrentRequest()?->request->get('original_tags');
+                $parameters = $this->requestStack->getCurrentRequest()?->request;
+                $original = $parameters?->get('original_tags');
                 $storedRevisionData = [...$oldData, 'column_tags' => array_map(mb_strtolower(...), $storedTags)];
                 // A rename keeps the page revision. A different revision may
                 // instead reflect an explicit change to the set of linked tags.
