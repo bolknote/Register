@@ -291,7 +291,7 @@ class InstallCest
     {
         $I->amOnPage('/tags/tag1');
         $I->seeResponseCodeIsClientError();
-        $I->amOnPage('/tags/another tag');
+        $I->amOnPage('/tags/another-tag');
         $I->seeResponseCodeIsClientError();
         $I->amOnPage('/_admin/index.php?entity=Tag&action=list');
         $I->dontSee('another tag');
@@ -352,7 +352,7 @@ class InstallCest
 
         $I->amOnPage('/tags/tag1');
         $I->seeResponseCodeIsSuccessful();
-        $I->amOnPage('/tags/another tag');
+        $I->amOnPage('/tags/another-tag');
         $I->seeResponseCodeIsSuccessful();
         $I->amOnPage('/_admin/index.php?entity=Tag&action=list');
         $I->see('another tag');
@@ -506,7 +506,7 @@ class InstallCest
      */
     private function testBlogModule(AcceptanceTester $I): void
     {
-        $I->amOnPage('/tags/blog tag');
+        $I->amOnPage('/tags/blog-tag');
         $I->seeResponseCodeIsClientError();
 
         $I->amOnPage('/');
@@ -584,10 +584,10 @@ class InstallCest
 
         $I->stopFollowingRedirects();
 
-        $I->amOnPage('/tags/blog tag');
+        $I->amOnPage('/tags/blog-tag');
         $I->seeResponseCodeIs(301);
         $I->followRedirect();
-        $I->seeCurrentUrlEquals(self::URL_PREFIX . '/tags/blog%20tag/');
+        $I->seeCurrentUrlEquals(self::URL_PREFIX . '/tags/blog-tag/');
         $I->seeResponseCodeIsSuccessful();
 
         $I->startFollowingRedirects();

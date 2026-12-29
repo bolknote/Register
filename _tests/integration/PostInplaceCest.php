@@ -689,7 +689,7 @@ final class PostInplaceCest
         $I->assertStringContainsString('<div class="post-caption">Small caption</div>', $payload['body_html']);
         $I->assertStringNotContainsString('post-caption post-media-overlay-caption', $payload['body_html']);
         $I->assertSame(['Inplace tag', 'Fresh tag'], array_column($payload['tags'], 'name'));
-        $I->assertStringContainsString('Fresh%20tag', $payload['tags'][1]['url']);
+        $I->assertSame('/tags/fresh-tag/', $payload['tags'][1]['url']);
 
         $stored = $dbLayer
             ->select('title, body, revision')
