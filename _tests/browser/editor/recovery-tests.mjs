@@ -163,15 +163,18 @@ export async function runRecoveryRegressions(browser, origin) {
         await edited().locator('[data-post-inplace-body]').press('End');
         await edited().locator('[data-post-inplace-body]').press('Enter');
         await edited().locator('[data-post-inplace-body]').pressSequentially('Written offline');
-        await edited().locator('.post-tags-text-input').fill('unfinished ? tag');
-        await waitForCopy();
+        const quotedTag = 'Вопрос «Что дальше?»';
+        await edited().locator('.post-tags-text-input').fill(quotedTag);
+        await page.waitForFunction(name => window.RegisterPostRecovery.createStore(localStorage, '/_inplace/tags', 1)
+            .list()[0]?.snapshot.tags === 'old, ' + name, quotedTag);
         await context.setOffline(false);
         await page.reload();
         assert.equal(await page.locator('[data-post-inplace-body]').textContent(), 'Server body 1');
         await page.getByRole('button', {name: 'Restore text'}).click();
         assert.equal(await edited().locator('[data-post-inplace-title]').textContent(), 'Unfinished title');
         assert.match(await edited().locator('[data-post-inplace-body]').textContent(), /Written offline/u);
-        assert.equal(await edited().locator('.post-tags-text-input').inputValue(), 'old, unfinished ? tag');
+        assert.deepEqual(await edited().locator('.post-tag-chip-label').allTextContents(), ['old', quotedTag]);
+        assert.equal(await edited().locator('.post-tags-text-input').inputValue(), '');
         assert.ok(!(JSON.stringify(await copies())).includes('private-fixture-token'));
         assert.match(await edited().locator('.post-inplace-status').textContent(), /Text restored/u);
         assert.equal(await edited().locator('.post-inplace-status.is-editor-toast').count(), 0);
@@ -182,7 +185,18 @@ export async function runRecoveryRegressions(browser, origin) {
         assert.equal(await page.locator('.post-inplace-status').textContent(), '');
         assert.equal(await page.locator('.post-inplace-status').isVisible(), false);
         assert.equal(await page.locator('.post-inplace-status.is-editor-toast').count(), 0);
-        console.log('recovery: existing text, unfinished tags and offline typing survive reload');
+        console.log('recovery: existing text, quoted tags and offline typing survive reload');
+
+        await reset();
+        await page.getByRole('button', {name: 'Edit', exact: true}).click();
+        const unfinished = 'я'.repeat(192);
+        await edited().locator('.post-tags-text-input').fill(unfinished);
+        await waitForCopy();
+        await page.reload();
+        await page.getByRole('button', {name: 'Restore text'}).click();
+        assert.equal(await edited().locator('.post-tags-text-input').inputValue(), 'old, ' + unfinished);
+        assert.equal(await edited().locator('.post-tag-chip-label').count(), 0);
+        console.log('recovery: unfinished overlong tags remain available for correction');
 
         await reset();
         await page.getByRole('button', {name: 'Edit', exact: true}).click();
