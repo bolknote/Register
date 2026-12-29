@@ -872,7 +872,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                     };
                 })()),
                 control: 'input',
-                validators: [new TagNames($this->tagRepository)],
+                validators: [new TagNames()],
                 sortable: true,
                 useOnActions: [FieldConfig::ACTION_EDIT, FieldConfig::ACTION_LIST],
                 viewTemplate: null,
@@ -1321,13 +1321,12 @@ class AdminConfigProvider implements StatefulServiceInterface
                         return;
                     }
 
-                    // Imported names may contain punctuation. Only the exact
-                    // name of this row can be retained without a rename.
+                    // Allow an imported name to remain unchanged when editing other fields.
                     $current = $event->primaryKey === null ? null : $event->dataProvider->getEntity(
                         $this->dbPrefix . 'tags', ['id' => 'int', 'name' => 'string'], [], [], $event->primaryKey,
                     );
                     if (($current['column_name'] ?? null) !== $name) {
-                        $event->errorMessages[] = $this->translator->trans('Tag name must contain only letters, numbers and spaces');
+                        $event->errorMessages[] = $this->translator->trans('Invalid tag name');
                     }
                 })
                 ->addField(new FieldConfig(

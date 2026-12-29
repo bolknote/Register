@@ -213,7 +213,7 @@ export async function runTagPasteRegressions(browser, origin) {
         }
     }
     for (const scenario of [
-        {name: 'invalid unfinished text', value: 'bad@tag', start: 7, end: 7, paste: ', valid'},
+        {name: 'invalid unfinished text', value: 'bad\u0001tag', start: 7, end: 7, paste: ', valid'},
         {name: 'merged tag limit', value: 'keep', start: 4, end: 4, paste: Array.from({length: 100}, (_, index) => `tag${index}`).join(', ')},
     ]) {
         await withPage(browser, async page => {
@@ -252,11 +252,12 @@ export async function runExistingTagRegressions(browser, origin) {
         await input.press('Enter');
         const expected = [...original, quoted, 'Выпуск №5'];
         assert.deepEqual(await chips.allTextContents(), expected);
-        await input.fill('unknown++');
+        await input.fill('bad\u0001tag');
         await page.getByRole('button', {name: 'Save', exact: true}).click();
-        assert.equal(saves.count, 0, 'Special characters in a stored name do not authorize a different new tag');
-        assert.equal(await input.inputValue(), 'unknown++');
-        await input.fill('');
+        assert.equal(saves.count, 0, 'Control characters must not be stored in a tag');
+        assert.equal(await input.inputValue(), 'bad\u0001tag');
+        expected.push('Книга «C++» — №2');
+        await input.fill(expected.at(-1));
         await page.getByRole('button', {name: 'Save', exact: true}).click();
         const request = await saves.next();
         const data = await formData(request);

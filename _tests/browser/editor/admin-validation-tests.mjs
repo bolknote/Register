@@ -4,10 +4,10 @@ import {formData, holdRequests} from './save-tests.mjs';
 const saved = {revision: 2, urlStatus: 'ok', urlTitle: '', url: '/page'};
 const fieldErrors = {
     title: ['This value is too long.'],
-    tags: ['Tags must contain only letters, numbers and spaces.'],
+    tags: ['Check the tag name.'],
     body: [],
 };
-const messages = ['Title: This value is too long.', 'Tags: Tags must contain only letters, numbers and spaces.'];
+const messages = ['Title: This value is too long.', 'Tags: Check the tag name.'];
 const warning = page => page.evaluate(() => window.onbeforeunload());
 const popup = page => page.locator('#popup_message .message');
 
@@ -35,7 +35,7 @@ async function withPage(browser, origin, codemirror, run) {
             });
         }
         await page.locator('[name="title"]').fill('T'.repeat(256));
-        await page.locator('[name="tags"]').fill('invalid+tag');
+        await page.locator('[name="tags"]').fill('invalid;tag');
         if (codemirror) await page.evaluate(() => window.adminEditor.setValue('Unsaved body'));
         else await page.locator('[name="body"]').fill('Unsaved body');
         await run(page);

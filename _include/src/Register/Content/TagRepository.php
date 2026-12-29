@@ -126,33 +126,11 @@ final readonly class TagRepository
 
     public static function isValidNewName(string $name): bool
     {
-        return trim($name) !== '' && mb_strlen($name) <= self::MAX_NAME_LENGTH && preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $name) === 1;
-    }
-
-    /**
-     * Only new names are subject to the editor's character restrictions.
-     * @param list<string> $names
-     */
-    public function canAssignNames(array $names): bool
-    {
-        $existing = null;
-        foreach ($names as $name) {
-            if (self::isValidNewName($name)) {
-                continue;
-            }
-
-            if (preg_match('/[,;\x00-\x1f\x7f]/u', $name) !== 0) {
-                return false;
-            }
-
-            // Use the same Unicode case folding as assignment on every database.
-            $existing ??= $this->idsByName();
-            if (!isset($existing[mb_strtolower($name)])) {
-                return false;
-            }
-        }
-
-        return true;
+        // Names are plain text. The post and page editors split lists on commas,
+        // semicolons and line breaks, and strip a leading hashtag.
+        return mb_strlen($name) <= self::MAX_NAME_LENGTH
+            && preg_match('/[^\p{Z}\p{C}]/u', $name) === 1
+            && preg_match('/^\s*#|[,;\p{Cc}\p{Zl}\p{Zp}]/u', $name) === 0;
     }
 
     /**
@@ -204,7 +182,7 @@ final readonly class TagRepository
             $used[$key] = true;
 
             if (!isset($idsByName[$key])) {
-                if (mb_strlen($name) > self::MAX_NAME_LENGTH || preg_match('/[\x00-\x1f\x7f]/u', $name) !== 0) {
+                if (!self::isValidNewName($name)) {
                     throw new \InvalidArgumentException('Invalid tag name.');
                 }
 

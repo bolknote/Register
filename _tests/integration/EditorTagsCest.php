@@ -40,7 +40,7 @@ final class EditorTagsCest
         $I->assertSame(['Modern  Music', 'Live'], $this->storedPost($I, $id)['tags']);
     }
 
-    public function existingPunctuationMayBeRetainedButNotIntroducedByRenaming(\IntegrationTester $I): void
+    public function adminCanRenameTagWithPunctuationWithoutChangingItsAddress(\IntegrationTester $I): void
     {
         $I->login('admin', 'admin');
         $repository = $I->grabAdminService(TagRepository::class);
@@ -50,9 +50,14 @@ final class EditorTagsCest
         $values = $I->grabFormValues('.edit-content > form');
         $I->sendAjaxPostRequest($url, [...$values, 'description' => 'New description']);
         $I->seeResponseCodeIs(200);
-        $I->sendAjaxPostRequest($url, [...$values, 'name' => 'New++']);
+        $I->sendAjaxPostRequest($url, [...$values, 'name' => 'Two, names']);
         $I->seeResponseCodeIs(422);
         $I->assertSame('New description', $repository->findBySlug('c')?->description);
+        $this->rename($I, $id, 'Язык «C++»');
+        $renamed = $repository->findBySlug('c');
+        $I->assertInstanceOf(Tag::class, $renamed);
+        $I->assertSame('Язык «C++»', $renamed->name);
+        $I->assertSame($id, $renamed->id);
     }
 
     public function pageTitleSavePreservesAllTagBindingsDespiteSqlLimitsAndRenames(\IntegrationTester $I): void
@@ -113,10 +118,10 @@ final class EditorTagsCest
         }
 
         $before = $this->storedPost($I, $id);
-        $I->sendAjaxPostRequest($url, [...$values, 'tags' => 'C++, unknown++']);
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => "C++, invalid\x01name"]);
         $I->seeResponseCodeIs(422);
         $I->assertSame($before, $this->storedPost($I, $id));
-        $I->assertNull($repository->findBySlug('unknown++'));
+        $I->assertNull($repository->findBySlug('invalid-name'));
 
         $tags = 'серия «белый парус», C++, Выпуск №5, c++';
         $I->sendAjaxPostRequest($url, [...$values, 'tags' => $tags]);
@@ -149,6 +154,19 @@ final class EditorTagsCest
 
         $contentId = ContentId::page($id);
         $I->assertSame($ids, array_column($repository->findForContent([$contentId])[(string)$contentId], 'id'));
+    }
+
+    public function quotedDisplayNamesAndSymbolsSurvivePostCreationAndEditing(\IntegrationTester $I): void
+    {
+        $names = ['Series «ABC»', 'C++', 'C#', 'Books & "More"'];
+        [$id, $url, $values] = $this->post($I, implode(', ', $names));
+        $I->assertSame($names, $this->storedPost($I, $id)['tags']);
+        $I->assertSame(implode(', ', $names), $values['tags']);
+        $I->seeElement('.post-tag-link[href="/tags/series-abc/"]');
+        $I->seeElement('.post-tag-link[href="/tags/c-2/"]');
+        $I->sendAjaxPostRequest($url, [...$values, 'tags' => $values['tags'] . ', Another']);
+        $I->seeResponseCodeIs(200);
+        $I->assertSame([...$names, 'Another'], $this->storedPost($I, $id)['tags']);
     }
 
     public function creatingAPostRejectsOversizedTagsAndAcceptsTheUnicodeBoundary(\IntegrationTester $I): void

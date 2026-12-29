@@ -143,24 +143,28 @@ class BlogPaginationCest
         $I->assertSame('<p>Original.</p>', $form['body']);
         $I->sendAjaxPostRequest($action, [...$form, 'inplace_token' => 'invalid']);
         $I->seeResponseCodeIs(403);
-        foreach (['', 'a,b', str_repeat('z', 192), 'ANOTHER'] as $name) {
+        foreach (['', ' ', 'a,b', 'a;b', "a\nb", "a\x00b", '#prefixed', str_repeat('z', 192), 'ANOTHER'] as $name) {
             $I->sendAjaxPostRequest($action, [...$form, 'title' => $name]);
             $I->seeResponseCodeIs(422);
         }
 
-        $I->sendAjaxPostRequest($action, [...$form, 'title' => 'New topic', 'body' => '<p>With <strong>style</strong>.</p>']);
+        $name = 'Серия «Маяк» — C++ & C#';
+        $I->sendAjaxPostRequest($action, [...$form, 'title' => $name, 'body' => '<p>With <strong>style</strong>.</p>']);
         $I->seeResponseCodeIs(200);
         $I->sendAjaxPostRequest($action, [...$form, 'title' => 'Stale']);
         $I->seeResponseCodeIs(409);
-        $I->assertSame(['New topic'], $tags->namesForContent($post));
+        $I->assertSame([$name], $tags->namesForContent($post));
         $I->assertSame($id, $tags->findBySlug('stable-address')?->id);
         $I->amOnPage($page);
-        $I->see('New topic', 'h1 .tag-title');
+        $I->see($name, 'h1 .tag-title');
         $I->see('style', '.tag-editor .body strong');
-        $I->see('New topic', '.tag-post-list a[href="/tags/stable-address/"]');
+        $I->see($name, '.tag-post-list a[href="/tags/stable-address/"]');
         $I->dontSeeElement('#content > hr');
 
         $form = $I->grabFormValues('.tag-editor > .post-inplace-edit-form');
+        $I->assertSame($name, $form['title']);
+        $I->assertArrayNotHasKey('url', $form);
+        $I->assertArrayNotHasKey('slug', $form);
         $I->sendAjaxPostRequest($action, [...$form, 'body' => '']);
         $I->seeResponseCodeIs(200);
         $I->assertSame('', $tags->findBySlug('stable-address')->description);

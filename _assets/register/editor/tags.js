@@ -6,7 +6,7 @@
         const tagSuggestionRequests = new Map();
         let tagEditorSequence = 0;
 
-        function parseTags(value) {
+        function normalizeTags(value) {
             const tags = [];
             const used = new Set();
             for (const part of String(value).split(/[,;\n]+/u)) {
@@ -17,7 +17,7 @@
                 if (tag === '') {
                     continue;
                 }
-                if (Array.from(tag).length > 191 || /[\u0000-\u001f\u007f]/u.test(tag)) {
+                if (Array.from(tag).length > 191 || /^#|\p{Cc}/u.test(tag) || !/[^\p{Z}\p{C}]/u.test(tag)) {
                     return null;
                 }
                 const key = tag.toLocaleLowerCase();
@@ -30,13 +30,6 @@
                 }
             }
             return tags;
-        }
-
-        // Existing tags can contain punctuation excluded from new names.
-        function normalizeTags(value, existing) {
-            const tags = parseTags(value);
-            return tags?.every(tag => /^[\p{L}\p{N}_\- !.]+$/u.test(tag)
-                || existing?.has(tag.toLocaleLowerCase())) ? tags : null;
         }
 
         function loadTagSuggestions(url) {
@@ -68,7 +61,7 @@
                     const suggestions = [];
                     const used = new Set();
                     payload.tags.forEach((value) => {
-                        const normalized = parseTags(value);
+                        const normalized = normalizeTags(value);
                         if (!normalized || normalized.length !== 1) {
                             return;
                         }
@@ -97,8 +90,7 @@
             const input = document.createElement('input');
             const suggestionList = document.createElement('span');
             const suggestionListId = `post-tag-suggestions-${++tagEditorSequence}`;
-            let tags = parseTags(state.originalTags) || [];
-            const existing = new Set(tags.map(tag => tag.toLocaleLowerCase()));
+            let tags = normalizeTags(state.originalTags) || [];
             let originalTags = [...tags];
             let suggestions = [];
             let matches = [];
@@ -239,11 +231,11 @@
             }
 
             function add(value) {
-                const additions = normalizeTags(value, existing);
+                const additions = normalizeTags(value);
                 if (additions === null) {
                     return false;
                 }
-                const merged = normalizeTags([...tags, ...additions].join(', '), existing);
+                const merged = normalizeTags([...tags, ...additions].join(', '));
                 if (merged === null) {
                     return false;
                 }
@@ -390,7 +382,6 @@
                     return;
                 }
                 suggestions = loadedSuggestions;
-                suggestions.forEach(tag => existing.add(tag.toLocaleLowerCase()));
                 if (document.activeElement === input) {
                     renderSuggestions(true);
                 }
@@ -404,21 +395,20 @@
                 sync: () => commit() ? [...tags] : null,
                 markSaved: () => {
                     // Tag names may have changed independently while this draft was open.
-                    tags = parseTags(state.originalTags) || [];
-                    tags.forEach(tag => existing.add(tag.toLocaleLowerCase()));
+                    tags = normalizeTags(state.originalTags) || [];
                     originalTags = [...tags];
                     render();
                 },
                 snapshot: () => [...tags, input.value].filter(Boolean).join(', '),
                 restore: value => {
-                    const parsed = normalizeTags(value, existing);
+                    const parsed = normalizeTags(value);
                     tags = parsed || [];
                     input.value = parsed === null ? value : '';
                     changed();
                     render();
                 },
                 replace: (value) => {
-                    const replacements = normalizeTags(value, existing);
+                    const replacements = normalizeTags(value);
                     if (replacements === null) {
                         return false;
                     }

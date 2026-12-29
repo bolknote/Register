@@ -1123,7 +1123,7 @@ final readonly class PostInplaceController implements ControllerInterface
                 continue;
             }
 
-            if (mb_strlen($tag) > TagRepository::MAX_NAME_LENGTH) {
+            if (!TagRepository::isValidNewName($tag)) {
                 return null;
             }
 
@@ -1138,7 +1138,7 @@ final readonly class PostInplaceController implements ControllerInterface
             }
         }
 
-        return $this->tagRepository->canAssignNames($tags) ? $tags : null;
+        return $tags;
     }
 
     private function bodyHasProseInsideMedia(string $body): bool

@@ -685,6 +685,7 @@ return [
 
     // Tags tab
     'Tag'                                  => 'Tag',
+    'Invalid tag name'                     => 'Enter a name of up to 191 characters without a leading #, commas, semicolons or line breaks.',
     'New tag'                              => 'New tag',
     'Edit tag'                             => 'Edit tag',
     'Used in pages'                        => 'In pages',

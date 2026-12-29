@@ -11,10 +11,6 @@ use Symfony\Contracts\Translation\TranslatorInterface;
 
 final readonly class TagNames implements ValidatorInterface
 {
-    public function __construct(private TagRepository $tags)
-    {
-    }
-
     /** @return list<string> */
     #[\Override]
     public function getValidationErrors(mixed $value, TranslatorInterface $translator): array
@@ -24,7 +20,6 @@ final readonly class TagNames implements ValidatorInterface
         }
 
         $length = new Optional(new Length(max: TagRepository::MAX_NAME_LENGTH));
-        $names = [];
         foreach (explode(',', $value) as $tag) {
             $name = trim($tag);
             if ($name === '') {
@@ -36,11 +31,11 @@ final readonly class TagNames implements ValidatorInterface
                 return $errors;
             }
 
-            $names[] = $name;
+            if (!TagRepository::isValidNewName($name)) {
+                return [$translator->trans('Invalid tag name')];
+            }
         }
 
-        return $this->tags->canAssignNames($names) ? [] : [
-            $translator->trans('Tags must contain only letters, numbers and spaces.'),
-        ];
+        return [];
     }
 }

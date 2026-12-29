@@ -20,7 +20,7 @@ final class AdminEditorValidationCest
         $I->amOnPage($url);
 
         $values = $I->grabFormValues('form[name="article-form"]');
-        $invalid = [...$values, 'title' => str_repeat('T', 256), 'tags' => 'invalid+tag', 'body' => '<p>Unsaved body.</p>'];
+        $invalid = [...$values, 'title' => str_repeat('T', 256), 'tags' => 'invalid;tag', 'body' => '<p>Unsaved body.</p>'];
         $I->sendAjaxPostRequest($url, $invalid);
         $I->seeResponseCodeIs(422);
 
@@ -30,11 +30,11 @@ final class AdminEditorValidationCest
         $I->assertSame([], $payload['errors']);
         $I->assertCount(1, $payload['field_errors']['title']);
         $I->assertStringContainsString('255', $payload['field_errors']['title'][0]);
-        $I->assertSame(['Tags must contain only letters, numbers and spaces.'], $payload['field_errors']['tags']);
+        $I->assertStringContainsString('semicolons', $payload['field_errors']['tags'][0]);
         $I->assertSame($original, $db->select('id, title, body, revision')->from(ContentSchema::TABLE_NAME)
             ->where('id = :id')->setParameter('id', $original['id'])->execute()->fetchAssoc());
 
-        $I->sendAjaxPostRequest($url, [...$invalid, 'title' => 'Corrected title', 'tags' => 'valid']);
+        $I->sendAjaxPostRequest($url, [...$invalid, 'title' => 'Corrected title', 'tags' => 'Язык «C++»']);
         $I->seeResponseCodeIs(200);
         $I->assertJsonSubResponseEquals(true, ['success']);
         $I->assertJsonSubResponseEquals((int)$original['revision'] + 1, ['revision']);

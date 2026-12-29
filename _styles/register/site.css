@@ -446,9 +446,49 @@ hr {
 }
 
 @media (min-width: 761px) {
-    .tag-editor:not(.is-editing):has(> .post.body:empty) > .post-inplace-tools {
+    /* Share the heading row without letting the controls stretch the title. */
+    #content > .tag-editor {
+        display: grid;
+        grid-template-areas: "error" "status" "heading" "description";
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .tag-editor > .post-inplace-error {
+        grid-area: error;
+    }
+
+    .tag-editor > .post-inplace-status {
+        grid-area: status;
+    }
+
+    .tag-editor > h1 {
+        grid-area: heading;
+    }
+
+    .tag-editor > .post.body {
+        grid-area: description;
+        min-width: 0;
+    }
+
+    .tag-editor > .post-inplace-tools {
+        grid-area: heading;
         position: absolute;
         top: 0;
+        left: 0;
+    }
+
+    .tag-editor:not(.is-editing) > h1 {
+        margin-bottom: 0;
+    }
+
+    .tag-editor:not(.is-editing) > .post-inplace-tools {
+        bottom: 0;
+        height: max-content;
+        margin-block: auto;
+    }
+
+    .tag-editor:not(.is-editing) > .post.body:not(:empty) {
+        margin-top: 2rem;
     }
 }
 
