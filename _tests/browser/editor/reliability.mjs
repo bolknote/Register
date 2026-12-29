@@ -6,6 +6,7 @@ import {runHtmlContentLayoutRegressions} from './html-content-layout-tests.mjs';
 import {runExpiredMediaRecoveryRegressions} from './expired-media-recovery-tests.mjs';
 import {runPublicRecoveryWarningRegressions, runHtmlReloadLifecycleRegressions} from './review-followup-tests.mjs';
 import {runNavigationRecoveryRegressions} from './navigation-recovery-tests.mjs';
+import {runTagEditorRegressions} from './tag-editor-tests.mjs';
 import {runDateLayoutRegressions} from './date-layout-tests.mjs';
 import {runInitialLayoutRegressions} from './initial-layout-tests.mjs';
 import {runHeaderActionsRegressions} from './header-actions-tests.mjs';
@@ -30,6 +31,7 @@ try {
             console.log(`${engine.name()} editor reliability regressions`);
             await runInitialLayoutRegressions(browser, origin);
             await runHeaderActionsRegressions(browser, origin);
+            await runTagEditorRegressions(browser, origin);
             await runResponsiveLayoutRegressions(browser, origin);
             await runPrivatePostNoticeLayoutRegressions(browser, origin);
             await runResponsiveImageDimensionsRegressions(browser, origin);

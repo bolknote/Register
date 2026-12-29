@@ -127,6 +127,11 @@ if ($initialLayout) {
     $post = str_replace('<p id="responsive-after">', '<script src="/initial-layout-gate.js"></script><p id="responsive-after">', $post);
 }
 
+$tag = $mode === 'tag-layout' ? $viewer->render('tag-editor', [
+    'tag' => new \Register\Content\Tag(12, 'Test topic', 'test-topic', ''),
+    'controls' => ['action_url' => '/_inplace/tag/12', 'token' => 'tag-token'],
+], Module::class) : '';
+
 $comment = $viewer->render('comment', [
     'id' => 1, 'i' => 1, 'depth' => 0, 'visual_depth' => 0, 'nick' => 'Читатель',
     'good' => false, 'is_author' => false, 'time' => 1_700_000_001,
@@ -153,7 +158,8 @@ echo '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
     . ($initialLayout ? '<script src="/local-time.js"></script>' : '')
     . '</head><body class="blog_main"><div id="register-page" data-register-page>'
     . '<header id="header"><div class="site-header-actions">' . $actions . '</div>' . $header . '</header>'
-    . '<main id="container"><div id="content"><div class="live-post-feed">'
+    . '<main id="container"><div id="content">'
+    . ($tag === '' ? '<div class="live-post-feed">' : $tag . '<div class="tag-post-list">')
     . $post
     . '</div><section class="comments-section"><h2 class="comment">Обсуждение</h2>'
     . '<div class="comment-thread">' . $comment . '</div>'

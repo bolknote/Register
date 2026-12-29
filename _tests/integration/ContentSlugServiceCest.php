@@ -80,6 +80,7 @@ final class ContentSlugServiceCest
         $this->insertPost('all/post');
         $this->insertPage($rootId, 'page');
 
+        $I->assertSame('all/' . str_repeat('a', 251), $this->slugService->generatePost(str_repeat('A', 255)));
         $I->assertSame('all/post-2', $this->slugService->generatePost('💥'));
         $I->assertSame('page-2', $this->slugService->generatePage($rootId, '💥'));
     }

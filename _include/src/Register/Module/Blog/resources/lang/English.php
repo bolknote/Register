@@ -107,6 +107,14 @@ return [
     'Date pattern' => 'Y/m/d', // For example, 'Y/m/d'. 'Y', 'm' and 'd' stand for a year, a month and a day.
 
     'Delete warning' => 'The post “%s” and all of its comments will be deleted. This action cannot be undone.',
+    'Tag tools' => 'Tag tools',
+    'Edit tag inplace' => 'Edit tag',
+    'Tag name' => 'Tag name',
+    'Tag description' => 'Tag description',
+    'Invalid tag name' => 'Enter up to 191 characters using letters, numbers, spaces, underscores, hyphens, periods or exclamation marks.',
+    'Duplicate tag name' => 'This tag already exists. Choose another name.',
+    'Invalid tag details' => 'Check the tag name and description. The description is limited to 65,535 bytes.',
+    'Tag changed' => 'The tag changed in another window. Copy your edits and reload the page.',
     'Post tools' => 'Post tools',
     'Edit post inplace' => 'Edit post',
     'Delete post inplace' => 'Delete post',

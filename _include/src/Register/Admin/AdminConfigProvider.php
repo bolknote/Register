@@ -37,7 +37,6 @@ use Register\AdminYard\Config\LinkToEntityParams;
 use Register\AdminYard\Config\VirtualFieldType;
 use Register\AdminYard\Database\Key;
 use Register\AdminYard\Database\LogicalExpression;
-use Register\AdminYard\Database\PdoDataProvider;
 use Register\AdminYard\Event\AfterLoadEvent;
 use Register\AdminYard\Event\AfterSaveEvent;
 use Register\AdminYard\Event\BeforeDeleteEvent;
@@ -1318,7 +1317,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                 ))
                 ->addListener([EntityConfig::EVENT_BEFORE_CREATE, EntityConfig::EVENT_BEFORE_UPDATE], function (BeforeSaveEvent $event): void {
                     $name = (string)$event->data['name'];
-                    if (preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $name) === 1) {
+                    if (TagRepository::isValidNewName($name)) {
                         return;
                     }
 
@@ -1361,7 +1360,7 @@ class AdminConfigProvider implements StatefulServiceInterface
                     name: 'url',
                     label: $this->translator->trans('URL part'),
                     control: 'input',
-                    validators: [new Length(max: 255)],
+                    validators: [new Length(max: \Register\Url\TagUrlAliasRepository::MAX_LENGTH)],
                     sortable: true,
                     useOnActions: [FieldConfig::ACTION_EDIT, FieldConfig::ACTION_NEW, FieldConfig::ACTION_SHOW],
                 ))
@@ -1973,52 +1972,6 @@ class AdminConfigProvider implements StatefulServiceInterface
     public function clearState(): void
     {
         $this->cachedConfig = null;
-    }
-
-    /**
-     * @throws \Register\AdminYard\Database\DataProviderException
-     * @throws \PDOException
-     * @param string[] $tags
-     * @return array<mixed>
-     */
-    public static function tagIdsFromTags(PdoDataProvider $dataProvider, array $tags, string $dbPrefix): array
-    {
-        $existingTags = $dataProvider->getEntityList(
-            $dbPrefix . 'tags',
-            [
-                'name' => FieldConfig::DATA_TYPE_STRING,
-                'id'   => FieldConfig::DATA_TYPE_INT,
-            ],
-            conditions: [new LogicalExpression('name', array_map(mb_strtolower(...), $tags), 'LOWER(name) IN (%s)')],
-        );
-
-        $existingTagsMap = array_column($existingTags, 'column_name', 'column_id');
-        $existingTagsMap = array_map(mb_strtolower(...), $existingTagsMap);
-        $existingTagsMap = array_flip($existingTagsMap);
-
-        $tagIds = [];
-        foreach ($tags as $tag) {
-            if (!isset($existingTagsMap[mb_strtolower($tag)])) {
-                $dataProvider->createEntity($dbPrefix . 'tags', [
-                    'name'        => FieldConfig::DATA_TYPE_STRING,
-                    'description' => FieldConfig::DATA_TYPE_STRING,
-                    'url'         => FieldConfig::DATA_TYPE_STRING,
-                    'modify_time' => FieldConfig::DATA_TYPE_INT,
-                ], [
-                    'name'        => $tag,
-                    'description' => '',
-                    'url'         => $tag,
-                    'modify_time' => 0,
-                ]);
-                $newTagId = $dataProvider->lastInsertId();
-            } else {
-                $newTagId = $existingTagsMap[mb_strtolower($tag)];
-            }
-
-            $tagIds[] = $newTagId;
-        }
-
-        return $tagIds;
     }
 
     /**

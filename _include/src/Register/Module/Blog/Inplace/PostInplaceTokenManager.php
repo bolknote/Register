@@ -34,6 +34,11 @@ final readonly class PostInplaceTokenManager
             && hash_equals($this->issue($editor, $postId), $token);
     }
 
+    public function issueForTag(AuthenticatedPublicUser $editor, int $tagId): string
+    {
+        return $this->hasher->sign('tag-inplace', $this->payload($editor, $tagId));
+    }
+
     public function issueForCreate(AuthenticatedPublicUser $editor): string
     {
         return $this->hasher->sign('post-inplace-create', $this->createPayload($editor));

@@ -50,6 +50,14 @@ final readonly class UrlHistoryDataProvider extends PdoDataProvider
                     $this->assertPageRevision($tableName, $primaryKey, $expectedRevision);
                 }
 
+                if ($tableName === $this->prefix . 'tags' && isset($data['url'])) {
+                    $url = (string)$data['url'];
+                    if ($url === '' || preg_match('/\s/u', $url) === 1) {
+                        $source = trim($url) !== '' ? $url : (string)($data['name'] ?? '');
+                        $data['url'] = $this->tagAliases->generate($source, $primaryKey->getIntId());
+                    }
+                }
+
                 parent::updateEntity($tableName, $dataTypes, $conditions, $primaryKey, $data);
             };
             if ($tableName === $this->prefix . ContentSchema::TABLE_NAME && (isset($data['slug']) || isset($data['parent_id']))) {
@@ -60,7 +68,7 @@ final readonly class UrlHistoryDataProvider extends PdoDataProvider
                 }
             }
 
-            if ($tableName === $this->prefix . 'tags' && isset($data['url'])) {
+            if ($tableName === $this->prefix . 'tags') {
                 $this->history->changeTag($primaryKey->getIntId(), $write);
                 return;
             }
@@ -93,7 +101,12 @@ final readonly class UrlHistoryDataProvider extends PdoDataProvider
         try {
             $this->history->run(function () use ($tableName, $dataTypes, $data, $isContent, $isTag): void {
                 if ($isTag) {
-                    $this->tagAliases->assertAvailable((string)($data['url'] ?? ''), 0);
+                    $url = (string)($data['url'] ?? '');
+                    if ($url === '' || $url === ($data['name'] ?? null) || preg_match('/\s/u', $url) === 1) {
+                        $data['url'] = $this->tagAliases->generate(trim($url) !== '' ? $url : (string)($data['name'] ?? ''));
+                    } else {
+                        $this->tagAliases->assertAvailable($url, 0);
+                    }
                 }
 
                 parent::createEntity($tableName, $dataTypes, $data);

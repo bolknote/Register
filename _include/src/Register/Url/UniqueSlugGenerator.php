@@ -20,9 +20,13 @@ final readonly class UniqueSlugGenerator
     /**
      * @param callable(string): bool $isAvailable
      */
-    public function generate(string $title, callable $isAvailable, string $emptyFallback = 'content'): string
-    {
-        $base = $this->slugGenerator->generate($title);
+    public function generate(
+        string $title,
+        callable $isAvailable,
+        string $emptyFallback = 'content',
+        int $maxLength = SlugGenerator::MAX_LENGTH,
+    ): string {
+        $base = rtrim(substr($this->slugGenerator->generate($title), 0, $maxLength), '-');
         if ($base === '') {
             $base = $emptyFallback;
         }
@@ -36,7 +40,7 @@ final readonly class UniqueSlugGenerator
 
             $suffixPart = '-' . $suffix;
             $slug       = rtrim(
-                substr($base, 0, SlugGenerator::MAX_LENGTH - strlen($suffixPart)),
+                substr($base, 0, $maxLength - strlen($suffixPart)),
                 '-',
             ) . $suffixPart;
             ++$suffix;

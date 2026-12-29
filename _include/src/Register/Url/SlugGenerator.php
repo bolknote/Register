@@ -19,6 +19,11 @@ final readonly class SlugGenerator
     ) {
     }
 
+    public static function create(): self
+    {
+        return new self(new PortableAsciiTransliterator(), IcuTransliterator::create());
+    }
+
     public function generate(string $title): string
     {
         $transliterated = $this->primary?->transliterate($title);

@@ -181,6 +181,7 @@ final readonly class ContentModule implements ContainerModuleInterface
         $container->set(TagRepository::class, static fn(Container $container): TagRepository => new TagRepository(
             $container->get(DbLayer::class),
             $container->get(\Register\Url\UrlHistoryService::class),
+            $container->get(\Register\Url\TagUrlAliasRepository::class),
         ));
         $container->set(ContentDetailsRepository::class, static fn(Container $container): ContentDetailsRepository => new ContentDetailsRepository(
             $container->get(ContentRepository::class),

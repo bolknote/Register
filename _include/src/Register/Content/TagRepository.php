@@ -10,13 +10,50 @@ declare(strict_types = 1);
 namespace Register\Content;
 
 use Register\Core\Pdo\DbLayer;
+use Register\Url\TagUrlAliasRepository;
+use Register\Url\UrlHistoryService;
 
 final readonly class TagRepository
 {
     public const int MAX_NAME_LENGTH = 191;
 
-    public function __construct(private DbLayer $dbLayer, private ?\Register\Url\UrlHistoryService $urlHistory = null)
+    private TagUrlAliasRepository $tagUrls;
+
+    public function __construct(
+        private DbLayer $dbLayer,
+        private ?UrlHistoryService $urlHistory = null,
+        ?TagUrlAliasRepository $tagUrls = null,
+    ) {
+        $this->tagUrls = $tagUrls ?? new TagUrlAliasRepository($dbLayer);
+    }
+
+    public function findById(int $id): ?Tag
     {
+        $row = $this->dbLayer->select('id, name, url, description')->from('tags')
+            ->where('id = :id')->setParameter('id', $id)->execute()->fetchAssoc();
+
+        return $row === false ? null : $this->hydrateTag($row);
+    }
+
+    public function nameTaken(string $name, int $exceptId): bool
+    {
+        $existing = $this->idsByName()[mb_strtolower($name)] ?? null;
+        if ($existing !== null && $existing !== $exceptId) {
+            return true;
+        }
+
+        // A database collation may also consider different accents equivalent.
+        return $this->dbLayer->select('id')->from('tags')
+            ->where('name = :name')->setParameter('name', $name)
+            ->andWhere('id <> :id')->setParameter('id', $exceptId)
+            ->limit(1)->execute()->fetchAssoc() !== false;
+    }
+
+    public function updateDetails(int $id, string $name, string $description): void
+    {
+        $this->dbLayer->update('tags')
+            ->set('name', ':name')->set('description', ':description')->set('modify_time', ':time')
+            ->where('id = :id')->execute(['name' => $name, 'description' => $description, 'time' => time(), 'id' => $id]);
     }
 
     public function findBySlug(string $slug): ?Tag
@@ -87,6 +124,11 @@ final readonly class TagRepository
         return array_map(static fn(Tag $tag): string => $tag->name, $this->findForContent([$id])[(string)$id]);
     }
 
+    public static function isValidNewName(string $name): bool
+    {
+        return trim($name) !== '' && mb_strlen($name) <= self::MAX_NAME_LENGTH && preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $name) === 1;
+    }
+
     /**
      * Only new names are subject to the editor's character restrictions.
      * @param list<string> $names
@@ -95,7 +137,7 @@ final readonly class TagRepository
     {
         $existing = null;
         foreach ($names as $name) {
-            if (preg_match('/^[\p{L}\p{N}_\- !.]+$/uD', $name) === 1) {
+            if (self::isValidNewName($name)) {
                 continue;
             }
 
@@ -166,16 +208,7 @@ final readonly class TagRepository
                     throw new \InvalidArgumentException('Invalid tag name.');
                 }
 
-                $url = $name;
-                $aliases = new \Register\Url\TagUrlAliasRepository($this->dbLayer);
-                for ($suffix = 2; ; ++$suffix) {
-                    try {
-                        $aliases->assertAvailable($url, 0);
-                        break;
-                    } catch (\Register\Url\ContentUrlCollisionException) {
-                        $url = mb_substr($name, 0, 180) . '-' . $suffix;
-                    }
-                }
+                $url = $this->tagUrls->generate($name);
 
                 $this->dbLayer
                     ->insert('tags')

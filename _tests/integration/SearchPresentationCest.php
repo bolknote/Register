@@ -212,7 +212,7 @@ final class SearchPresentationCest
                 $I->seeResponseCodeIs(Response::HTTP_OK);
                 $name = ['go' => 'Go', 'ии' => 'ИИ', 'c' => 'C'][$query] ?? $query;
                 $I->assertSame([$name], $I->grabMultiple('.register_search_found_tags a'));
-                $I->assertSame('/tags/' . rawurlencode($name) . '/', $I->grabAttributeFrom('.register_search_found_tags a', 'href'));
+                $I->assertSame('/tags/' . ($query === 'ии' ? 'ii' : $query) . '/', $I->grabAttributeFrom('.register_search_found_tags a', 'href'));
             }
 
             $I->amOnPage('https://localhost/search?q=4');

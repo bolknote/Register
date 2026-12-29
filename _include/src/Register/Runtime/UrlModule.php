@@ -16,8 +16,6 @@ use Register\Url\TagUrlAliasRepository;
 use Register\Url\TagUrlAliasRedirector;
 use Register\Url\UrlHistoryService;
 use Register\Content\ContentChangeDispatcher;
-use Register\Url\IcuTransliterator;
-use Register\Url\PortableAsciiTransliterator;
 use Register\Url\ReservedRouteRegistry;
 use Register\Url\SlugGenerator;
 use Register\Url\UniqueSlugGenerator;
@@ -33,6 +31,7 @@ final readonly class UrlModule implements ContainerModuleInterface
     {
         $container->set(TagUrlAliasRepository::class, static fn(Container $container): TagUrlAliasRepository => new TagUrlAliasRepository(
             $container->get(DbLayer::class),
+            $container->get(UniqueSlugGenerator::class),
         ));
         $container->set(TagUrlAliasRedirector::class, static fn(Container $container): TagUrlAliasRedirector => new TagUrlAliasRedirector(
             $container->get(TagUrlAliasRepository::class),
@@ -47,10 +46,7 @@ final readonly class UrlModule implements ContainerModuleInterface
             $container->get(TagUrlAliasRepository::class),
             $container->get(ContentChangeDispatcher::class),
         ));
-        $container->set(SlugGenerator::class, new SlugGenerator(
-            new PortableAsciiTransliterator(),
-            IcuTransliterator::create(),
-        ));
+        $container->set(SlugGenerator::class, SlugGenerator::create());
         $container->set(UniqueSlugGenerator::class, static fn(Container $container): UniqueSlugGenerator => new UniqueSlugGenerator(
             $container->get(SlugGenerator::class),
         ));

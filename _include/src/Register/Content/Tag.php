@@ -21,4 +21,9 @@ final readonly class Tag
             throw new \InvalidArgumentException('A tag identifier must be a positive integer.');
         }
     }
+
+    public function revision(): string
+    {
+        return hash('sha256', serialize([$this->name, $this->slug, $this->description]));
+    }
 }

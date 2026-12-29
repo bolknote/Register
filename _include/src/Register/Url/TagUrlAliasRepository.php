@@ -8,23 +8,45 @@ use Register\Core\Pdo\DbLayer;
 
 final readonly class TagUrlAliasRepository
 {
-    public function __construct(private DbLayer $dbLayer)
+    public const int MAX_LENGTH = 191;
+
+    public function __construct(private DbLayer $dbLayer, private ?UniqueSlugGenerator $generator = null)
     {
+    }
+
+    public function generate(string $source, int $tagId = 0): string
+    {
+        if (trim($source) === '') {
+            throw new ContentUrlCollisionException('Invalid URL part');
+        }
+
+        $generator = $this->generator ?? new UniqueSlugGenerator(SlugGenerator::create());
+
+        return $generator->generate($source, fn(string $slug): bool => $this->isAvailable($slug, $tagId), 'tag', self::MAX_LENGTH);
     }
 
     public function assertAvailable(string $slug, int $tagId): void
     {
-        if ($slug === '' || mb_strlen($slug) > 191 || preg_match('/[\x00-\x1f\x7f]/u', $slug) !== 0) {
+        if ($slug === '' || mb_strlen($slug) > self::MAX_LENGTH || preg_match('/[\x00-\x1f\x7f]/u', $slug) !== 0) {
             throw new ContentUrlCollisionException('Invalid URL part');
         }
 
+        if (!$this->isAvailable($slug, $tagId)) {
+            throw new ContentUrlCollisionException('The entity with same parameters already exists.');
+        }
+    }
+
+    private function isAvailable(string $slug, int $tagId): bool
+    {
         foreach (['tags' => ['id', 'url'], TagUrlAliasSchema::TABLE_NAME => ['tag_id', 'slug']] as $table => [$id, $column]) {
             $owner = $this->dbLayer->select($id)->from($table)
                 ->where($column . ' = :slug')->setParameter('slug', $slug)->execute()->result();
             if ($owner !== false && $owner !== null && (int)$owner !== $tagId) {
-                throw new ContentUrlCollisionException('The entity with same parameters already exists.');
+                return false;
             }
         }
+
+        return true;
     }
 
     public function currentSlug(string $previousSlug): ?string

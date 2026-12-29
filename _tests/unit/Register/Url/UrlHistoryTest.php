@@ -174,14 +174,42 @@ final class UrlHistoryTest extends TestCase
         $this->rename(2, 'child');
     }
 
+    public function testTagAddressesFollowPostSlugRulesAndPreserveDisplayNames(): void
+    {
+        $tags = new TagRepository($this->fixture()->db, $this->fixture()->history);
+        $long = str_repeat('a', 190);
+        $ids = $tags->findOrCreateIdsByNames(['Two  Words', 'Two-words', '!!!', $long, $long . '!']);
+        foreach (['two-words', 'two-words-2', 'tag', $long, str_repeat('a', 189) . '-2'] as $i => $slug) {
+            self::assertSame($slug, $this->value('SELECT url FROM tags WHERE id = ' . $ids[$i]));
+        }
+
+        self::assertSame('Two  Words', $tags->findBySlug('two-words')?->name);
+        self::assertSame([$ids[0]], $tags->findOrCreateIdsByNames(['two  Words']));
+    }
+
+    public function testAdminTagWritesNormalizeSpacesAndKeepCustomAddresses(): void
+    {
+        $provider = $this->fixture()->provider;
+        $types = ['id' => 'int', 'name' => 'string', 'url' => 'string'];
+        $provider->createEntity('tags', ['name' => 'string', 'url' => 'string'], ['name' => 'Some Name', 'url' => '']);
+        $id = (int)$provider->lastInsertId();
+        self::assertSame('some-name', $this->value('SELECT url FROM tags WHERE id = ' . $id));
+        $key = new Key(['id' => $id]);
+        $provider->updateEntity('tags', $types, [], $key, ['url' => 'Other address']);
+        self::assertSame('other-address', $this->fixture()->tagAliases->currentSlug('some-name'));
+        $provider->updateEntity('tags', $types, [], $key, ['url' => 'custom42']);
+        self::assertSame('custom42', $this->fixture()->tagAliases->currentSlug('other-address'));
+    }
+
     public function testAutomaticallyCreatedTagsDoNotStealOldUrls(): void
     {
         $this->fixture()->pdo->exec("INSERT INTO tags(id, name, url) VALUES (1, 'Renamed', 'old-tag')");
         $this->fixture()->provider->updateEntity('tags', ['id' => 'int', 'url' => 'string'], [], new Key(['id' => 1]), ['url' => 'current']);
         $tags = new TagRepository($this->fixture()->db, $this->fixture()->history);
+        $this->fixture()->pdo->exec("INSERT INTO tags(id, name, url) VALUES (2, 'Another', 'old-tag-2')");
         $ids = $tags->findOrCreateIdsByNames(['old-tag']);
         self::assertCount(1, $ids);
-        self::assertSame('old-tag-2', $this->value('SELECT url FROM tags WHERE id = ' . $ids[0]));
+        self::assertSame('old-tag-3', $this->value('SELECT url FROM tags WHERE id = ' . $ids[0]));
         self::assertSame('current', $this->fixture()->tagAliases->currentSlug('old-tag'));
         $this->expectException(\InvalidArgumentException::class);
         $tags->findOrCreateIdsByNames(["broken\x00name"]);

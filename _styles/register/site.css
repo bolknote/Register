@@ -420,6 +420,50 @@ hr {
     display: flow-root;
 }
 
+#content > .tag-editor {
+    display: flow-root;
+}
+
+.tag-editor > h1 {
+    max-width: var(--text-width);
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+}
+
+.tag-editor:not(.is-editing) > .post.body:empty {
+    display: none;
+}
+
+.tag-editor.is-editing > .post.body {
+    min-height: 1.5em;
+}
+
+.tag-editor.is-editing > .post.body:is(:empty, :has(> br:only-child))::before {
+    position: absolute;
+    color: var(--quiet-color);
+    content: attr(data-placeholder);
+    pointer-events: none;
+}
+
+@media (min-width: 761px) {
+    .tag-editor:not(.is-editing):has(> .post.body:empty) > .post-inplace-tools {
+        position: absolute;
+        top: 0;
+    }
+}
+
+@media (max-width: 760px) {
+    .tag-editor:not(.is-editing) > h1 {
+        padding-inline-end: 48px;
+    }
+
+    .tag-editor:not(.is-editing) > .post-inplace-tools:not([data-post-save-state]) {
+        position: absolute;
+        inset: 0 0 auto auto;
+        margin: 0;
+    }
+}
+
 /* Live wrappers are DOM replacement boundaries and must not alter the established page layout. */
 .live-post-feed,
 .live-comments-region {
@@ -431,7 +475,12 @@ hr {
     max-width: var(--text-width);
 }
 
+.tag-editor:has(> .post.body:empty):not(.is-editing) > h1 {
+    margin-bottom: 0;
+}
+
 .tag-post-list {
+    margin-block-start: 2rem;
     width: 100%;
     min-width: 0;
     margin-inline-start: 0;

@@ -26,6 +26,7 @@ use Register\Module\Blog\Controller\TagPageController;
 use Register\Module\Blog\Controller\TagsPageController;
 use Register\Module\Blog\Controller\YearPageController;
 use Register\Module\Blog\Inplace\PostInplaceController;
+use Register\Module\Blog\Inplace\TagInplaceController;
 use Register\Module\Blog\Inplace\PostTagSuggestionsController;
 use Register\Url\ContentUrlAliasController;
 use Register\Core\Config\DynamicConfigProvider;
@@ -50,6 +51,11 @@ final readonly class RoutingModule implements ContainerAwareRoutingModuleInterfa
         $priority       = 1;
         $flatPriority   = -1;
 
+        $routes->add('blog_tag_inplace', new Route(
+            '/_inplace/tag/{id<[1-9][0-9]*>}',
+            ['_controller' => TagInplaceController::class],
+            methods: ['POST'],
+        ), $priority + 1);
         $routes->add('blog_post_inplace', new Route(
             '/_inplace/post/{id<[1-9][0-9]*>}',
             ['_controller' => PostInplaceController::class],

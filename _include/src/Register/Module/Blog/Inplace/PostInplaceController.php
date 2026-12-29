@@ -582,6 +582,10 @@ final readonly class PostInplaceController implements ControllerInterface
         $slug = $request->request->has('slug')
             ? PostUrlNamespace::canonicalSlug(trim($request->request->getString('slug')))
             : (string)$post['slug'];
+        if ($slug === (string)$post['slug'] && preg_match('/\s/u', $slug) === 1) {
+            $slug = $this->contentSlugService->generatePost(PostUrlNamespace::localSlug($slug) ?? $slug);
+        }
+
         $slugChanged = $slug !== (string)$post['slug'];
         $slugStatus = $slugChanged ? $this->contentSlugService->postStatus($postId, $slug) : ContentSlugService::STATUS_OK;
         if ($slugStatus !== ContentSlugService::STATUS_OK) {

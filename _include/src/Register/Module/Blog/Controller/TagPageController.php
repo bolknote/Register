@@ -31,6 +31,7 @@ use Register\Core\Template\Viewer;
 use Register\Module\Blog\BlogUrlBuilder;
 use Register\Module\Blog\CalendarBuilder;
 use Register\Module\Blog\Inplace\PostInplaceControls;
+use Register\Module\Blog\Module as BlogModule;
 use Register\Module\Blog\Model\PostFeedRenderer;
 use Register\Module\Blog\Model\PostProvider;
 use Register\Url\ContentUrlGenerator;
@@ -98,7 +99,6 @@ class TagPageController extends BlogController
             throw new NotFoundException();
         }
 
-        $tagDescription = $tagEntity->description;
         $tagName        = $tagEntity->name;
         $tagUrl         = $tagEntity->slug;
 
@@ -111,13 +111,13 @@ class TagPageController extends BlogController
             'link'  => $this->blogUrlBuilder->tag($tagUrl),
         ]]);
 
+        $controls = $this->inplaceControls->forTag($request, $tagEntity->id);
+        $tagDescription = $controls === null
+            ? $tagEntity->description
+            : $this->viewer->render('tag-editor', ['tag' => $tagEntity, 'controls' => $controls], BlogModule::class);
         $art_links = $this->articles_by_tag($tagEntity->id);
         if (\count($art_links) > 0) {
             $tagDescription .= '<p>' . $this->translator->trans('Posts by tag') . '<br />' . implode('<br />', $art_links) . '</p>';
-        }
-
-        if ($tagDescription !== '') {
-            $tagDescription .= '<hr />';
         }
 
         $postIds = array_map(
@@ -200,7 +200,7 @@ class TagPageController extends BlogController
                 '<link rel="alternate" type="application/rss+xml" title="' . register_htmlencode($this->translator->trans('Tag RSS link title')) . '" href="' . register_htmlencode($this->blogUrlBuilder->tagRss($tagUrl)) . '" />',
                 '<link rel="alternate" type="application/feed+json" title="' . register_htmlencode($this->translator->trans('Tag JSON link title')) . '" href="' . register_htmlencode($this->blogUrlBuilder->tagJsonFeed($tagUrl)) . '" />',
             ])
-            ->putInPlaceholder('title', $this->viewer->render('tag_title', ['title' => $tagName]))
+            ->putInPlaceholder('title', $controls === null ? $this->viewer->render('tag_title', ['title' => $tagName]) : '')
             ->putInPlaceholder('text', $tagDescription . $postList)
         ;
 

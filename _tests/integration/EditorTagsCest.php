@@ -25,7 +25,7 @@ final class EditorTagsCest
         $I->seeResponseCodeIs(200);
         $I->assertSame(['Fauna'], $this->storedPost($I, $id)['tags']);
         $I->assertSame([$tagId], array_column($repository->findForContent([ContentId::post($id)])['post:' . $id], 'id'));
-        $I->assertNull($repository->findBySlug('Animal-2'));
+        $I->assertNull($repository->findBySlug('animal-2'));
     }
 
     public function tagSpacingSurvivesAddingAnotherTag(\IntegrationTester $I): void
@@ -34,6 +34,7 @@ final class EditorTagsCest
         $I->amOnPage('https://localhost/');
         $values = $I->grabFormValues('.post-card[data-post-id="' . $id . '"] > .post-inplace-edit-form');
         $I->assertSame('Modern  Music', $values['tags']);
+        $I->seeElement('.post-card[data-post-id="' . $id . '"] .post-tag-link[href="/tags/modern-music/"]');
         $I->sendAjaxPostRequest($url, [...$values, 'tags' => $values['tags'] . ', Live']);
         $I->seeResponseCodeIs(200);
         $I->assertSame(['Modern  Music', 'Live'], $this->storedPost($I, $id)['tags']);
@@ -51,7 +52,7 @@ final class EditorTagsCest
         $I->seeResponseCodeIs(200);
         $I->sendAjaxPostRequest($url, [...$values, 'name' => 'New++']);
         $I->seeResponseCodeIs(422);
-        $I->assertSame('New description', $repository->findBySlug('C++')?->description);
+        $I->assertSame('New description', $repository->findBySlug('c')?->description);
     }
 
     public function pageTitleSavePreservesAllTagBindingsDespiteSqlLimitsAndRenames(\IntegrationTester $I): void

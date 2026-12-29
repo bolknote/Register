@@ -114,6 +114,58 @@ class BlogPaginationCest
         $I->seeElement('link[rel="prev"][href="/tags/paginated-tag/?p=1"]');
     }
 
+    public function editTagInPlaceKeepsItsAddressAndPosts(\IntegrationTester $I): void
+    {
+        $db = $I->grabService(DbLayer::class);
+        /** @var TagRepository $tags */
+        $tags = $I->grabService(TagRepository::class);
+        $id = $this->insertTag($db, 'Topic', 'stable-address');
+        $this->insertTag($db, 'Another', 'taken');
+        $post = ContentId::post($this->insertPost($db, 1));
+        $tags->replace($post, [$id]);
+        $db->update('tags')->set('description', ':description')->where('id = :id')
+            ->execute(['id' => $id, 'description' => '<p>Original.</p>']);
+        $page = 'https://localhost/tags/stable-address/';
+        $action = 'https://localhost/_inplace/tag/' . $id;
+        $I->amOnPage($page);
+        $I->see('Original.');
+        $I->dontSeeElement('#content > hr');
+        $I->dontSeeElement('.tag-editor');
+        $I->sendAjaxPostRequest($action, ['title' => 'Guest']);
+        $I->seeResponseCodeIs(403);
+
+        $I->login('author', 'author');
+        $I->amOnPage($page);
+        $I->seeElement('.tag-editor .post-edit-start');
+        $I->dontSeeElement('.tag-editor .post-delete-start');
+
+        $form = $I->grabFormValues('.tag-editor > .post-inplace-edit-form');
+        $I->assertSame('<p>Original.</p>', $form['body']);
+        $I->sendAjaxPostRequest($action, [...$form, 'inplace_token' => 'invalid']);
+        $I->seeResponseCodeIs(403);
+        foreach (['', 'a,b', str_repeat('z', 192), 'ANOTHER'] as $name) {
+            $I->sendAjaxPostRequest($action, [...$form, 'title' => $name]);
+            $I->seeResponseCodeIs(422);
+        }
+
+        $I->sendAjaxPostRequest($action, [...$form, 'title' => 'New topic', 'body' => '<p>With <strong>style</strong>.</p>']);
+        $I->seeResponseCodeIs(200);
+        $I->sendAjaxPostRequest($action, [...$form, 'title' => 'Stale']);
+        $I->seeResponseCodeIs(409);
+        $I->assertSame(['New topic'], $tags->namesForContent($post));
+        $I->assertSame($id, $tags->findBySlug('stable-address')?->id);
+        $I->amOnPage($page);
+        $I->see('New topic', 'h1 .tag-title');
+        $I->see('style', '.tag-editor .body strong');
+        $I->see('New topic', '.tag-post-list a[href="/tags/stable-address/"]');
+        $I->dontSeeElement('#content > hr');
+
+        $form = $I->grabFormValues('.tag-editor > .post-inplace-edit-form');
+        $I->sendAjaxPostRequest($action, [...$form, 'body' => '']);
+        $I->seeResponseCodeIs(200);
+        $I->assertSame('', $tags->findBySlug('stable-address')->description);
+    }
+
     public function testAuthorizedAuthorCanEditPostFromTagPage(\IntegrationTester $I): void
     {
         /** @var DbLayer $dbLayer */

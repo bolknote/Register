@@ -52,6 +52,7 @@ final readonly class ContentSlugService
                 PostUrlNamespace::canonicalSlug($slug),
             ) === self::STATUS_OK,
             ContentType::POST->value,
+            SlugGenerator::MAX_LENGTH - \strlen(PostUrlNamespace::PREFIX),
         );
 
         return PostUrlNamespace::canonicalSlug($slug);

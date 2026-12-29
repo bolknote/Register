@@ -15,7 +15,7 @@
             const fields = [
                 ['title', state.title],
                 ['body', state.body],
-                ['tags', state.tags.querySelector('.post-tags-surface')],
+                ...(state.tags ? [['tags', state.tags.querySelector('.post-tags-surface')]] : []),
             ].map(([name, element]) => {
                 const rect = document.createElementNS(namespace, 'rect');
                 rect.setAttribute('data-editor-field-surface', name);
@@ -25,10 +25,10 @@
             });
             const context = document.createElement('canvas').getContext('2d');
             const fontMetrics = new Map();
-            const date = state.time.parentElement;
+            const date = state.time?.parentElement;
             const dateOffsetProperty = '--post-editor-date-offset';
-            const originalDateOffset = date.style.getPropertyValue(dateOffsetProperty);
-            const originalDateOffsetPriority = date.style.getPropertyPriority(dateOffsetProperty);
+            const originalDateOffset = date?.style.getPropertyValue(dateOffsetProperty);
+            const originalDateOffsetPriority = date?.style.getPropertyPriority(dateOffsetProperty);
             let pendingFrame = 0;
 
             function textEdge(node, atStart) {
@@ -115,6 +115,7 @@
                     rect.setAttribute('width', String(bounds.width + 2 * padding));
                     rect.setAttribute('height', String(Math.max(0, bounds.height - top - bottom) + 2 * padding));
                 });
+                if (!date) return;
                 // Field backgrounds extend beyond the text. Keep the date midway
                 // between their visible edges without moving either field's layout.
                 const titleRect = fields[0].rect;
@@ -142,8 +143,10 @@
             const resizeObserver = new ResizeObserver(schedule);
             const mutationObserver = new MutationObserver(schedule);
             resizeObserver.observe(state.card);
-            resizeObserver.observe(date);
-            mutationObserver.observe(date, {childList: true, subtree: true, characterData: true});
+            if (date) {
+                resizeObserver.observe(date);
+                mutationObserver.observe(date, {childList: true, subtree: true, characterData: true});
+            }
             fields.forEach(({element}) => {
                 resizeObserver.observe(element);
                 mutationObserver.observe(element, {childList: true, subtree: true, characterData: true});
@@ -157,7 +160,7 @@
                     resizeObserver.disconnect();
                     mutationObserver.disconnect();
                     if (originalDateOffset) date.style.setProperty(dateOffsetProperty, originalDateOffset, originalDateOffsetPriority);
-                    else date.style.removeProperty(dateOffsetProperty);
+                    else date?.style.removeProperty(dateOffsetProperty);
                     document.fonts?.removeEventListener('loadingdone', fontsLoaded);
                     surface.remove();
                 },

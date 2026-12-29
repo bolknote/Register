@@ -276,7 +276,7 @@
     }
 
     function cardFor(element) {
-        return element instanceof Element ? element.closest('.post-card[data-post-id]') : null;
+        return element instanceof Element ? element.closest('.post-card[data-post-id], .post-card[data-tag-id]') : null;
     }
 
     function dispatch(name, root) {
@@ -1244,9 +1244,9 @@
             || state.uploadedMediaIds.size > 0
             || (state.title.textContent || '') !== state.originalTitleText
             || editableBodyHtml(state) !== state.originalEditableBodyHtml
-            || state.tagEditor.hasChanges()
+            || state.tagEditor?.hasChanges()
             || (state.slugField && state.slugField.value !== state.originalSlug)
-            || (!state.autoDate && state.dateInput.value !== state.originalDateInputValue);
+            || (!state.isTag && !state.autoDate && state.dateInput.value !== state.originalDateInputValue);
     }
 
     function closeDiscardChangesDialog(state, restoreFocus) {
@@ -1457,14 +1457,14 @@
         clearSyntheticBoundaryCaret(state.body);
         state.body.querySelectorAll('.has-leading-boundary-caret').forEach(clearBoundaryCaret);
         clearAiChangeMarks(state.body);
-        state.dateInput.hidden = true;
-        state.dateButton.hidden = true;
+        if (state.dateInput) state.dateInput.hidden = true;
+        if (state.dateButton) state.dateButton.hidden = true;
         state.card.querySelector('.post-inplace-date-now')?.setAttribute('hidden', '');
         unsetEditable(state.title);
         unsetEditable(state.body);
         restoreEditableBodyStyles(state);
         restoreHeadingLink(state);
-        state.footSpacer.remove();
+        if (state.footSpacer) state.footSpacer.remove();
         state.fieldSurfaces?.destroy();
         state.card.classList.remove('is-editing');
         state.card.removeAttribute('aria-busy');
@@ -1476,7 +1476,7 @@
 
     function editorElements(card) {
         const form = card.querySelector(':scope > .post-inplace-edit-form');
-        const title = card.querySelector(':scope > .post.head [data-post-inplace-title]');
+        const title = card.querySelector(':scope > :is(.post.head, h1) [data-post-inplace-title]');
         const body = card.querySelector(':scope > .post.body[data-post-inplace-body]');
         const tags = card.querySelector(':scope > .post.foot [data-post-inplace-tags-values]');
         const tagsHost = tags?.closest('.post-foot-tags');
@@ -1494,11 +1494,18 @@
             !(form instanceof HTMLFormElement)
             || !(title instanceof HTMLElement)
             || !(body instanceof HTMLElement)
-            || !(tags instanceof HTMLElement)
-            || !(tagsHost instanceof HTMLElement)
-            || !(foot instanceof HTMLElement)
             || !(titleField instanceof HTMLInputElement)
             || !(bodyField instanceof HTMLTextAreaElement)
+        ) {
+            return null;
+        }
+        if (card.hasAttribute('data-tag-id')) {
+            return {isTag: true, form, title, body, titleField, bodyField};
+        }
+        if (
+            !(tags instanceof HTMLElement)
+            || !(tagsHost instanceof HTMLElement)
+            || !(foot instanceof HTMLElement)
             || !(tagsField instanceof HTMLInputElement)
             || !(publishedAtField instanceof HTMLInputElement)
             || !(uploadedMediaField instanceof HTMLInputElement)
@@ -1535,6 +1542,10 @@
         // Switching editors must retain the latest text, not merely an older
         // copy from before storage became unavailable or the draft grew too big.
         if (!discard && editorHasUnsavedChanges(state) && !state.recovery?.persist()) {
+            if (state.isTag) {
+                requestCloseEditor(card, restoreFocus);
+                return false;
+            }
             showEditorStatus(state, editorConfig().recoveryUnavailable || 'Unable to save a local copy. Keep this tab open.', true);
             return false;
         }
@@ -1549,15 +1560,17 @@
         state.title.innerHTML = state.originalTitleHtml;
         state.body.innerHTML = state.originalBody;
         restoreTypographicNoBreaks(state.body, state.originalNoBreaks, false);
-        state.tags.innerHTML = state.originalTagsHtml;
-        state.tagsHost.classList.toggle('is-empty', state.originalTags === '');
         state.titleField.value = state.originalTitle;
         state.bodyField.value = state.originalBody;
-        state.tagsField.value = state.originalTags;
-        state.publishedAtField.value = String(state.originalPublishedAt);
-        if (state.slugField) state.slugField.value = state.originalSlug;
-        state.time.dateTime = state.originalTimeDateTime;
-        state.time.textContent = state.originalTimeText;
+        if (!state.isTag) {
+            state.tags.innerHTML = state.originalTagsHtml;
+            state.tagsHost.classList.toggle('is-empty', state.originalTags === '');
+            state.tagsField.value = state.originalTags;
+            state.publishedAtField.value = String(state.originalPublishedAt);
+            if (state.slugField) state.slugField.value = state.originalSlug;
+            state.time.dateTime = state.originalTimeDateTime;
+            state.time.textContent = state.originalTimeText;
+        }
         stopEditing(state);
         state.form.reset();
         clearError(state.form);
@@ -1645,14 +1658,14 @@
             originalTitleText: elements.title.textContent || '',
             originalBody: elements.bodyField.value,
             originalNoBreaks: new Set(Array.from(elements.body.querySelectorAll('nobr'), (word) => word.textContent)),
-            originalTags: elements.tagsField.value,
-            originalTagsHtml: elements.tags.innerHTML,
-            originalPublishedAt: Number(elements.publishedAtField.value),
+            originalTags: elements.tagsField?.value,
+            originalTagsHtml: elements.tags?.innerHTML,
+            originalPublishedAt: Number(elements.publishedAtField?.value),
             originalSlug: elements.slugField?.value || '',
             originalDateInputValue: '',
             originalEditableBodyHtml: '',
-            originalTimeDateTime: elements.time.dateTime,
-            originalTimeText: elements.time.textContent || '',
+            originalTimeDateTime: elements.time?.dateTime,
+            originalTimeText: elements.time?.textContent || '',
             titleDirty: false,
             bodyDirty: false,
             tagsDirty: false,
@@ -1682,7 +1695,7 @@
             titleLink,
             titleLinkHadHref: titleLink?.hasAttribute('href') || false,
             titleLinkHref: titleLink?.getAttribute('href') || '',
-            footSpacer: createFootHeightSpacer(elements.foot),
+            footSpacer: elements.isTag ? null : createFootHeightSpacer(elements.foot),
             detachedBodyStyles: detachEditableBodyStyles(elements.body),
         };
 
@@ -1691,22 +1704,27 @@
         restoreTypographicNoBreaks(elements.body, state.originalNoBreaks);
         prepareEditableMedia(elements.body);
         state.originalEditableBodyHtml = editableBodyHtml(state);
-        elements.tags.replaceChildren();
+        elements.tags?.replaceChildren();
         if (state.titleLinkHadHref) {
             titleLink.removeAttribute('href');
         }
 
-        setEditable(elements.title, editorConfig().titleLabel || 'Title', false);
-        setEditable(elements.body, editorConfig().bodyLabel || 'Post text', true);
-        elements.title.dataset.placeholder = editorConfig().titlePlaceholder || '';
-        elements.dateInput.value = localDateTimeValue(state.originalPublishedAt);
-        state.originalDateInputValue = elements.dateInput.value;
-        elements.dateInput.hidden = false;
-        elements.dateButton.hidden = false;
-        state.tagEditor = createTagEditor(state);
         editorStates.set(card, state);
-        updateDateClock(state);
-        if (state.floatingDate) state.dateClockTimer = setInterval(() => updateDateClock(state), 1000);
+        if (state.isTag) {
+            setEditable(elements.title, elements.title.dataset.placeholder, false);
+            setEditable(elements.body, elements.body.dataset.placeholder, true);
+        } else {
+            setEditable(elements.title, editorConfig().titleLabel || 'Title', false);
+            setEditable(elements.body, editorConfig().bodyLabel || 'Post text', true);
+            elements.title.dataset.placeholder = editorConfig().titlePlaceholder || '';
+            elements.dateInput.value = localDateTimeValue(state.originalPublishedAt);
+            state.originalDateInputValue = elements.dateInput.value;
+            elements.dateInput.hidden = false;
+            elements.dateButton.hidden = false;
+            state.tagEditor = createTagEditor(state);
+            updateDateClock(state);
+            if (state.floatingDate) state.dateClockTimer = setInterval(() => updateDateClock(state), 1000);
+        }
         if (state.creating) {
             let operation = state.form.elements.namedItem('request_id');
             if (!operation) {
@@ -1717,7 +1735,7 @@
             }
             operation.value = state.requestId;
         }
-        if (!state.creating) {
+        if (!state.creating && !state.isTag) {
             elements.foot.append(state.footSpacer);
         }
         card.classList.add('is-editing');
@@ -1725,20 +1743,23 @@
         applyShortcutHints(card);
         toggleEditingTools(card, true);
         document.execCommand('defaultParagraphSeparator', false, 'p');
-        state.htmlBlocks = window.RegisterEditorHtmlBlocks.create(state, {
-            config: editorConfig,
-            focusAfter: node => focusAfterHtmlBlock(state, node),
-        });
-        state.htmlBlocks.prepare();
-        state.history = createBodyHistory(state, () => {
+        if (!state.isTag) {
+            state.htmlBlocks = window.RegisterEditorHtmlBlocks.create(state, {
+                config: editorConfig,
+                focusAfter: node => focusAfterHtmlBlock(state, node),
+            });
             state.htmlBlocks.prepare();
+        }
+        state.history = createBodyHistory(state, () => {
+            state.htmlBlocks?.prepare();
             restoreInlineCodeBoundary(state);
         });
         state.titleHistory = createFieldHistory(state, elements.title, new AbortController(), () => {
             state.titleDirty = true;
         });
-        startPostRecovery(state);
+        if (!state.isTag) startPostRecovery(state);
         focusEdge(elements.title, true);
+        if (state.isTag) return true;
         startReadability(state);
         queueMicrotask(() => {
             if (editorStates.get(card) === state) {
@@ -1831,6 +1852,16 @@
         closeContextMenu(state, false);
         if (normalizeMediaBodyStructure(state.body)) {
             state.bodyDirty = true;
+        }
+        if (state.isTag) {
+            state.titleField.value = state.titleDirty
+                ? (state.title.textContent || '').replace(/\u00a0/gu, ' ').trim()
+                : state.originalTitle;
+            state.bodyField.value = state.bodyDirty ? editableBodyHtml(state) : state.originalBody;
+            if (state.bodyDirty && !state.body.textContent.trim() && !state.body.querySelector('img, video, audio, hr, iframe')) {
+                state.bodyField.value = '';
+            }
+            return true;
         }
         const titleSource = state.titleDirty ? (state.title.textContent || '') : state.originalTitle;
         const title = titleSource
@@ -2954,6 +2985,11 @@
         if (event.defaultPrevented) return;
         const state = bodyDropState(event.target);
         const html = event.clipboardData?.getData('text/html') || '';
+        if (state?.isTag && /data-post-(?:clipboard|history|html)/u.test(html)) {
+            event.preventDefault();
+            document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+            return;
+        }
         const clipboard = pendingMediaClipboard;
         const cachedMedia = state && clipboard?.state === state && clipboard.html === html
             && Boolean(clipboard.root.querySelector('.post-picture img, .post-media-picture img, figure img'));
@@ -3066,6 +3102,7 @@
         }
         // Prevent the browser from inserting a second, unprocessed data: image.
         event.preventDefault();
+        if (state.isTag) return;
         const selection = window.getSelection();
         const selectedRange = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
         const range = selectedRange && rangeIsInside(state.body, selectedRange)
@@ -3542,7 +3579,7 @@
                 // Firefox can retain an editing host after its ancestor becomes
                 // inert. Explicitly end editing on each surface as well.
                 const editable = Array.from(card.querySelectorAll('[contenteditable="true"]'));
-                const inputs = [state.dateInput, ...state.tags.querySelectorAll('input, button'),
+                const inputs = state.isTag ? [] : [state.dateInput, ...state.tags.querySelectorAll('input, button'),
                     ...state.body.querySelectorAll('.post-html-block-code, .post-html-block-tools button')];
                 lockedFields = {editable, inputs: inputs.map(input => [input, input.disabled])};
                 editable.forEach(element => element.setAttribute('contenteditable', 'false'));
@@ -3589,7 +3626,7 @@
                 if (state.aiAltTasks.size > 0) {
                     await window.RegisterEditorRequest.withDeadline(Promise.all(Array.from(state.aiAltTasks)), preparationOptions);
                 }
-                await redatePendingMedia(state);
+                if (!state.isTag) await redatePendingMedia(state);
                 // Validation may focus an invalid field. This synchronous section
                 // relocks the card before yielding to the save request.
                 lockEditing(false);
@@ -3610,7 +3647,7 @@
             clearError(form);
             state?.recovery?.persist();
             const formData = new FormData(form);
-            if (state) {
+            if (state && !state.isTag) {
                 if (!state.creating) {
                     if (state.tagEditor.hasChanges()) formData.set('original_tags', state.originalTags);
                     else {
@@ -3638,7 +3675,12 @@
             }
 
             setBusy(false);
-            if (payload.action === 'edit') {
+            if (state?.isTag && payload.action === 'tag') {
+                // Refresh the breadcrumbs, the new-post defaults and all post footers together.
+                saved = true;
+                stopEditing(state);
+                window.location.reload();
+            } else if (payload.action === 'edit') {
                 updateEditedCard(card, form, payload, false, publication === 'draft');
                 saved = true;
             } else if (payload.action === 'create') {
@@ -6160,6 +6202,10 @@
         menu.querySelectorAll('[data-context-image-only]').forEach((element) => {
             element.hidden = targetImage === null;
         });
+        if (state.isTag) {
+            menu.querySelectorAll('[data-context-ai-action]').forEach(button => button.closest('section')?.remove());
+            menu.querySelectorAll('[data-context-action="media"], [data-context-action="html"]').forEach(button => button.remove());
+        }
         const blockStyle = targetImage === null ? contextBlockStyle(state.body, range) : null;
         applyContextBlockState(menu, blockStyle);
         applyShortcutHints(menu);
@@ -6557,6 +6603,7 @@
         event.preventDefault();
         event.stopPropagation();
         state.body.classList.remove('is-media-dragover');
+        if (state.isTag) return;
         insertMediaFiles(
             state,
             Array.from(event.dataTransfer.files || []),
@@ -7051,7 +7098,10 @@
     document.addEventListener('register:navigation-requested', event => {
         document.querySelectorAll('.post-card.is-editing').forEach(card => {
             const state = editorStates.get(card);
-            if (state && editorHasUnsavedChanges(state) && !state.recovery?.persist()) {
+            if (state?.isTag && editorHasUnsavedChanges(state)) {
+                event.preventDefault();
+                requestCloseEditor(card, false);
+            } else if (state && editorHasUnsavedChanges(state) && !state.recovery?.persist()) {
                 showEditorStatus(state, editorConfig().recoveryUnavailable || 'Unable to save a local copy. Keep this tab open.', true);
                 event.preventDefault();
             }

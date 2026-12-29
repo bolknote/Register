@@ -26,6 +26,20 @@ final readonly class PostInplaceControls
     ) {
     }
 
+    /** @return array{action_url: string, token: string}|null */
+    public function forTag(Request $request, int $tagId): ?array
+    {
+        $editor = $this->editorForCreate($request);
+        if ($editor === null) {
+            return null;
+        }
+
+        return [
+            'action_url' => $this->urlBuilder->rawLink('/_inplace/tag/' . $tagId),
+            'token' => $this->tokenManager->issueForTag($editor, $tagId),
+        ];
+    }
+
     /**
      * @return array{action_url: string, token: string, revision: int, return_to: string, create: false}|null
      */

@@ -20,6 +20,7 @@ use Register\Content\ContentDeletionGuardInterface;
 use Register\Live\LiveUpdateContext;
 use Register\Module\Blog\Content\BlogContentSource;
 use Register\Module\Blog\Inplace\PostInplaceController;
+use Register\Module\Blog\Inplace\TagInplaceController;
 use Register\Module\Blog\Inplace\PostInplaceControls;
 use Register\Module\Blog\Inplace\PostInplaceMediaStorage;
 use Register\Module\Blog\Inplace\PostInplaceTokenManager;
@@ -269,6 +270,13 @@ final class ServiceModule implements ContainerModuleInterface
             $container->get(\PDO::class),
         ));
         $container->set(Inplace\PostCreateOperations::class, static fn(Container $container): Inplace\PostCreateOperations => new Inplace\PostCreateOperations($container->get(DbLayer::class)));
+        $container->set(TagInplaceController::class, static fn(Container $container): TagInplaceController => new TagInplaceController(
+            $container->get(PostInplaceControls::class),
+            $container->get(\Register\Content\TagRepository::class),
+            $container->get(\Register\Url\UrlHistoryService::class),
+            $container->get(BlogPageCache::class),
+            $container->get('register_blog_translator'),
+        ));
         $container->set(PostInplaceController::class, static function (Container $container): PostInplaceController {
             $pdo = $container->get(\PDO::class);
             if (!$pdo instanceof TrackedPDO) {

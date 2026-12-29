@@ -68,6 +68,29 @@ final class UrlHistoryCest
         $this->redirect($I, '/old-section/', '/new-section/');
     }
 
+    public function legacySpacesAreRemovedOnSaveWithoutLosingOldLinks(\IntegrationTester $I): void
+    {
+        $db = $I->grabService(DbLayer::class);
+        $id = $this->content($db, 'old title', ContentType::POST);
+        $this->content($db, 'old-title', ContentType::POST);
+        $db->insert('tags')->values(['name' => "'Two Words'", 'description' => "''", 'url' => "'two words'", 'modify_time' => '1'])->execute();
+        $tagId = (int)$db->insertId();
+        $I->login('admin', 'admin');
+        $I->amOnPage('https://localhost/');
+
+        $form = $I->grabFormValues('[data-post-id="' . $id . '"] > .post-inplace-edit-form');
+        $I->sendAjaxPostRequest('https://localhost/_inplace/post/' . $id, [...$form, 'body' => '<p>Edited.</p>']);
+        $I->seeResponseCodeIs(200);
+        $I->assertJsonSubResponseEquals('/all/old-title-2', ['url']);
+        $this->redirect($I, '/all/old%20title', '/all/old-title-2');
+
+        $I->amOnPage('https://localhost/_admin/index.php?entity=Tag&action=edit&id=' . $tagId);
+        $I->submitForm('.edit-content > form', ['description' => 'New text']);
+        $I->seeResponseCodeIs(302);
+        $this->redirect($I, '/tags/two%20words/', '/tags/two-words/');
+        $this->redirect($I, '/tags/two%20words/rss', '/tags/two-words/rss');
+    }
+
     public function tagAdminRenamePreservesPageAndBothSubscriptionFormats(\IntegrationTester $I): void
     {
         $db = $I->grabService(DbLayer::class);

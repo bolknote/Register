@@ -167,13 +167,13 @@ class SearchCest
         $I->seeElement('.search-results > article.search-result .search-result-title');
         $I->seeElement('.search-result-meta .search-result-tags[aria-label="Tags"]');
         $I->seeElement('.search-result-tags a.post-tag-link[href="/tags/tag1/"]');
-        $I->seeElement('.search-result-tags a.post-tag-link[href="/tags/blog%20tag/"]');
+        $I->seeElement('.search-result-tags a.post-tag-link[href="/tags/blog-tag/"]');
         $I->dontSeeElement('.search-result-media img[src="/decorative.svg"]');
         $I->assertCount(1, $I->grabMultiple('.search-result-media img[src="/photo.svg"]'));
         $I->dontSeeElement('.paging');
 
         $I->amOnPage('https://localhost/?search=1&q=another+tag');
-        $I->see('<a href="/tags/blog%20tag/">blog tag</a>');
+        $I->see('<a href="/tags/blog-tag/">blog tag</a>');
 
         $I->amOnPage('https://localhost/?search=1&q=' . rawurlencode('мир'));
         $I->see('міръ');
