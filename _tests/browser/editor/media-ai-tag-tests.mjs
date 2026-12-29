@@ -213,7 +213,7 @@ export async function runTagPasteRegressions(browser, origin) {
         }
     }
     for (const scenario of [
-        {name: 'invalid unfinished text', value: 'bad\u0001tag', start: 7, end: 7, paste: ', valid'},
+        {name: 'unfinished tag exceeds the limit on paste', value: 'a'.repeat(191), start: 191, end: 191, paste: 'b, valid'},
         {name: 'merged tag limit', value: 'keep', start: 4, end: 4, paste: Array.from({length: 100}, (_, index) => `tag${index}`).join(', ')},
     ]) {
         await withPage(browser, async page => {
@@ -252,10 +252,14 @@ export async function runExistingTagRegressions(browser, origin) {
         await input.press('Enter');
         const expected = [...original, quoted, 'Выпуск №5'];
         assert.deepEqual(await chips.allTextContents(), expected);
-        await input.fill('bad\u0001tag');
+        // Text input methods can discard controls, so exercise the parser directly.
+        assert.equal(await page.evaluate(() => window.RegisterEditorTags.create({}).normalizeTags('bad\u0001tag')), null);
+        const unfinished = 'я'.repeat(192);
+        await input.fill(unfinished);
         await page.getByRole('button', {name: 'Save', exact: true}).click();
-        assert.equal(saves.count, 0, 'Control characters must not be stored in a tag');
-        assert.equal(await input.inputValue(), 'bad\u0001tag');
+        assert.equal(saves.count, 0, 'Invalid input must not save a partial tag list');
+        assert.equal(await input.inputValue(), unfinished);
+        assert.deepEqual(await chips.allTextContents(), expected);
         expected.push('Книга «C++» — №2');
         await input.fill(expected.at(-1));
         await page.getByRole('button', {name: 'Save', exact: true}).click();
