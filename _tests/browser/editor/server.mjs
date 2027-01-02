@@ -8,7 +8,10 @@ import {execFileSync} from 'node:child_process';
 export function createFixtureServer() {
     return createServer(async (request, response) => {
         response.setHeader('Cache-Control', 'no-store');
-        response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'");
+        // The public editor allows style attributes. Otherwise Firefox clears
+        // font-weight on reparsing saved rich text under the fixture's CSP.
+        const styles = request.url === '/recovery.html' ? "; style-src 'self'; style-src-attr 'unsafe-inline'" : '';
+        response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'" + styles);
         try {
             const authUrl = new URL(request.url, 'http://127.0.0.1');
             if (request.method === 'GET' && ['/public-auth.html', '/auth'].includes(authUrl.pathname)) {

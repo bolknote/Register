@@ -76,6 +76,18 @@ jobs:
       - name: Install test browsers
         working-directory: _tests/browser/editor
         run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Replay nightly editor regressions in ${{ matrix.browser }}
+        working-directory: _tests/browser/editor
+        env:
+          EDITOR_TEST_BROWSER: ${{ matrix.browser }}
+        run: npm run test:fuzz-history
+      - name: Upload nightly regression diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: editor-fuzz-regressions-${{ matrix.browser }}
+          path: _tests/_output/editor-fuzz*/
+          if-no-files-found: ignore
       - name: Editor regressions in ${{ matrix.browser }}
         working-directory: _tests/browser/editor
         run: |

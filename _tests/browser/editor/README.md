@@ -83,6 +83,13 @@ minimized examples from `fuzz-corpus/` and additional cases through the UI
 in all three engines. These include splitting a heading before a nested list
 and typing at the resulting caret. Both `npm test` and the Quality gate run
 these regressions.
+
+The required Quality workflow also runs `npm run test:fuzz-history` before
+a release can be built. It replays full nightly cases in the engine where
+they failed. Add each new failing seed to the corresponding suite and browser
+in `fuzz-history.mjs`, and cover the specific editing behaviour with a short
+UI regression. Preserve the recorded operations in the corpus when changing
+the generator. Use `EDITOR_TEST_BROWSER` to run a single engine locally.
 Random fuzz campaigns remain separate and exit nonzero on an invariant failure.
 
 `npm run test:fuzz-media` exercises another seeded state machine: native image

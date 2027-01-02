@@ -4,6 +4,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright';
 import {createFixtureServer} from './server.mjs';
+import {fuzzHistory} from './fuzz-history.mjs';
 import {openFuzzEditor, fuzzSnapshot, historyRoundTrip, saveRoundTrip, random, timed} from './fuzz-editing.mjs';
 import {fulfillPreview} from './html-block-tests.mjs';
 import {formData} from './save-tests.mjs';
@@ -39,6 +40,16 @@ async function act(session, operation) {
     const {page, body, modifier} = session;
     const before = await fuzzSnapshot(page);
     const mediaBefore = await mediaState(page);
+    // Paste and undo can recreate previews. WebKit defers offscreen frames'
+    // first height measurement, which can move the target during a click.
+    if (mediaBefore.htmlBlocks && ['drag', 'caption', 'overlay-cancel', 'html', 'html-remove'].includes(operation.kind)) {
+        await page.waitForFunction(() => {
+            const frames = document.querySelectorAll('.is-editing iframe.post-html-block-preview:not([hidden])');
+            const pending = Array.from(frames).find(frame => !frame.style.height);
+            pending?.scrollIntoView({block: 'center', behavior: 'instant'});
+            return !pending;
+        });
+    }
     if (operation.kind === 'drag') {
         const source = body.locator('img').nth(operation.image);
         const targets = body.locator('p, .post-caption');
@@ -196,29 +207,34 @@ function generated(seed, steps) {
 }
 
 async function main() {
+    const history = fuzzHistory('media');
     await mkdir(output, {recursive: true});
     const replay = process.env.EDITOR_FUZZ_REPLAY ? JSON.parse(await readFile(process.env.EDITOR_FUZZ_REPLAY, 'utf8')) : null;
     const cases = Number(process.env.EDITOR_FUZZ_CASES || 20);
-    const steps = Number(process.env.EDITOR_FUZZ_STEPS || 20);
+    const steps = history?.steps ?? Number(process.env.EDITOR_FUZZ_STEPS || 20);
     const baseSeed = Number(process.env.EDITOR_FUZZ_SEED || 20263000);
     assert.ok(Number.isSafeInteger(cases) && cases > 0 && Number.isSafeInteger(steps) && steps > 0, 'Positive integer cases/steps required');
     assert.ok(Number.isSafeInteger(baseSeed), 'Integer seed required');
     assert.ok(!process.env.EDITOR_TEST_BROWSER || ['chromium', 'firefox', 'webkit'].includes(process.env.EDITOR_TEST_BROWSER), 'Unknown browser');
     const report = {sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
         started: new Date().toISOString(), platform: process.platform, node: process.version,
-        generatorVersion: 2, baseSeed, cases, steps, runs: [], failures: []};
+        generatorVersion: 2, ...(history || {baseSeed, cases, steps}), runs: [], failures: []};
     const server = createFixtureServer();
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
     try {
         for (const engine of [chromium, firefox, webkit]) {
             if (process.env.EDITOR_TEST_BROWSER && process.env.EDITOR_TEST_BROWSER !== engine.name()) continue;
+            const seeds = history?.seeds[engine.name()];
+            const count = seeds?.length ?? (replay ? 1 : cases);
+            if (history) console.log(`${engine.name()}: ${count} recorded cases of ${steps} actions`);
+            if (!count) continue;
             const browser = await engine.launch();
             try {
                 let actions = 0;
                 let passed = 0;
-                for (let index = 0; index < (replay ? 1 : cases); index++) {
-                    const test = replay || generated(baseSeed + index, steps);
+                for (let index = 0; index < count; index++) {
+                    const test = replay || generated(seeds?.[index] ?? baseSeed + index, steps);
                     const session = await openFuzzEditor(browser, origin, test.html || test.initial);
                     session.expectedImages = (await mediaState(session.page)).images.map(([name]) => name);
                     await session.page.route('**/_inplace/post/9', async route => {
@@ -256,7 +272,7 @@ async function main() {
         }
     } finally {
         report.finished = new Date().toISOString();
-        const id = replay ? 'replay-' + replay.seed : String(baseSeed);
+        const id = replay ? 'replay-' + replay.seed : history ? 'history' : String(baseSeed);
         await writeFile(new URL(`report-${id}-${process.env.EDITOR_TEST_BROWSER || 'all'}.json`, output), JSON.stringify(report, null, 2));
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));

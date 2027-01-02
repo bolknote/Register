@@ -4,6 +4,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright';
 import {createFixtureServer} from './server.mjs';
+import {fuzzHistory} from './fuzz-history.mjs';
 import {formData} from './save-tests.mjs';
 
 // Seeded, real-browser editing. The fixture supplies only the initial article,
@@ -375,14 +376,15 @@ async function minimize(browser, origin, replay) {
 }
 
 async function main() {
+    const history = fuzzHistory('editing');
     await mkdir(output, {recursive: true});
     const baseSeed = Number(process.env.EDITOR_FUZZ_SEED || 20261026);
     const cases = Number(process.env.EDITOR_FUZZ_CASES || 30);
-    const steps = Number(process.env.EDITOR_FUZZ_STEPS || 40);
+    const steps = history?.steps ?? Number(process.env.EDITOR_FUZZ_STEPS || 40);
     assert.ok(Number.isInteger(baseSeed) && baseSeed >= 0 && baseSeed <= 0xffffffff, 'EDITOR_FUZZ_SEED must be an unsigned 32-bit integer');
     assert.ok(Number.isInteger(cases) && cases > 0 && Number.isInteger(steps) && steps > 0, 'Fuzz cases/steps must be positive integers');
     assert.ok(!process.env.EDITOR_TEST_BROWSER || ['chromium', 'firefox', 'webkit'].includes(process.env.EDITOR_TEST_BROWSER), 'Unknown EDITOR_TEST_BROWSER');
-    const report = {baseSeed, cases, steps, sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
+    const report = {...(history || {baseSeed, cases, steps}), sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
         platform: process.platform, node: process.version, started: new Date().toISOString(), runs: [], failures: []};
     const replay = process.env.EDITOR_FUZZ_REPLAY ? JSON.parse(await readFile(process.env.EDITOR_FUZZ_REPLAY, 'utf8')) : null;
     const server = createFixtureServer();
@@ -391,6 +393,10 @@ async function main() {
     try {
         for (const engine of [chromium, firefox, webkit]) {
             if (process.env.EDITOR_TEST_BROWSER && process.env.EDITOR_TEST_BROWSER !== engine.name()) continue;
+            const seeds = history?.seeds[engine.name()];
+            const count = seeds?.length ?? (replay ? 1 : cases);
+            if (history) console.log(`${engine.name()}: ${count} recorded cases of ${steps} actions`);
+            if (!count) continue;
             const browser = await engine.launch();
             try {
                 if (replay && process.env.EDITOR_FUZZ_MINIMIZE) {
@@ -401,9 +407,9 @@ async function main() {
                 }
                 let passed = 0;
                 let actions = 0;
-                for (let index = 0; index < (replay ? 1 : cases); index++) {
+                for (let index = 0; index < count; index++) {
                     const generated = replay ? {seed: replay.seed, html: replay.initial || replay.html, operations: replay.operations}
-                        : generate(baseSeed + index, steps);
+                        : generate(seeds?.[index] ?? baseSeed + index, steps);
                     const failure = await runCase(browser, origin, generated);
                     if (failure) {
                         report.failures.push(failure);
@@ -419,7 +425,7 @@ async function main() {
     } finally {
         report.finished = new Date().toISOString();
         await writeFile(new URL('report.json', output), JSON.stringify(report, null, 2));
-        const reportId = replay ? `replay-${replay.seed}${process.env.EDITOR_FUZZ_MINIMIZE ? '-minimal' : ''}` : String(baseSeed);
+        const reportId = replay ? `replay-${replay.seed}${process.env.EDITOR_FUZZ_MINIMIZE ? '-minimal' : ''}` : history ? 'history' : String(baseSeed);
         await writeFile(new URL(`report-${reportId}-${process.env.EDITOR_TEST_BROWSER || 'all'}.json`, output), JSON.stringify(report, null, 2));
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));

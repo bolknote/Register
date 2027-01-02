@@ -3,7 +3,7 @@ import {mkdir, readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {chromium, firefox, webkit} from 'playwright';
 import {createFixtureServer} from './server.mjs';
-import {applyFuzzAction, openFuzzEditor, historyRoundTrip, saveRoundTrip, timed} from './fuzz-editing.mjs';
+import {applyFuzzAction, openFuzzEditor, fuzzSnapshot, historyRoundTrip, saveRoundTrip, timed} from './fuzz-editing.mjs';
 import {applyMediaFuzzAction, mediaState} from './fuzz-media-state.mjs';
 import {fulfillPreview} from './html-block-tests.mjs';
 import {formData} from './save-tests.mjs';
@@ -68,6 +68,130 @@ export async function runFuzzRegressions(browser, origin) {
         '<p>TOP</p><ul><li><ul><li><ul><li>AB</li></ul></li></ul>EF</li></ul>',
         {kind: 'type', text: 'x', a: 0.4, b: 0.9, edge: 'start'},
         async body => assert.equal(await body.textContent(), 'TOPxEF'));
+    // Continue typing to check the insertion point as well as the text
+    // outside the original selection.
+    const continueTyping = {kind: 'type', text: 'Y', keepSelection: true};
+    add('backspace-between-paragraph-and-parent',
+        '<ul><li><p>AB</p></li></ul>', [
+            {kind: 'backspace', start: point('p', 2), end: {...point('li', 1), element: true}, backwards: true},
+            continueTyping,
+        ], async body => assert.equal(await body.textContent(), 'ABY'));
+    add('backspace-only-trailing-break',
+        '<p>AB<br></p><p>CD</p>', [
+            {kind: 'backspace', start: point('p', 2), end: {...point('p', 2), element: true}},
+            continueTyping,
+        ], async body => assert.deepEqual(await body.locator('p').allTextContents(), ['ABY', 'CD']));
+    add('backspace-from-heading-into-rich-paragraph',
+        '<blockquote><h2>AB</h2><p>CD<strong>EF</strong> tail</p></blockquote>', [
+            {kind: 'backspace', start: point('h2', 1), end: point('p', 1), backwards: true},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.locator('h2').textContent(), 'AYDEF tail');
+            assert.equal(await body.locator('h2 strong').textContent(), 'EF');
+        });
+    add('delete-last-item-into-rich-paragraph',
+        '<ul><li>Keep</li><li>Drop</li></ul><p>CD<em>EF</em> tail</p>', [
+            {kind: 'delete', start: point('li:last-child', 0), end: point('p', 1)},
+            continueTyping,
+        ], async body => {
+            assert.deepEqual(await body.locator('li').allTextContents(), ['Keep']);
+            assert.equal(await body.locator('p').textContent(), 'YDEF tail');
+            assert.equal(await body.locator('em').textContent(), 'EF');
+        });
+    add('enter-from-bare-quote-into-paragraph',
+        '<ul><li><blockquote>AB<br></blockquote><blockquote><p>CD<em>EF</em></p></blockquote></li></ul>', [
+            {kind: 'enter', start: point('blockquote', 2), end: point('p', 1)},
+            continueTyping,
+        ], async body => {
+            assert.deepEqual(await body.locator('blockquote').allTextContents(), ['AB', 'YDEF']);
+            assert.equal(await body.locator('p em').textContent(), 'EF');
+        });
+    add('preserve-explicit-font-weight',
+        '<p>AB<span style="font-weight: normal;"><strong>CD</strong></span></p>',
+        {kind: 'type', text: 'X', start: point('p', 1), collapsed: true},
+        async body => assert.equal(await body.locator('span').evaluate(span => span.style.fontWeight), 'normal'));
+    add('trailing-break-with-browser-formatting',
+        '<p>AB</p><p><span style="text-wrap-mode: initial;"><br></span></p>',
+        {kind: 'type', text: 'X', start: point('p', 1), collapsed: true},
+        async body => assert.equal((await fuzzSnapshot(body.page())).html, '<p>AXB</p>'));
+    add('soft-break-from-item-to-bare-quote-text',
+        '<blockquote><ul><li>Keep</li><li>Drop<ol><li>Nested</li></ol></li></ul>CD</blockquote>', [
+            {kind: 'linebreak', start: {...point('ul > li:last-child', 0), element: true},
+                end: {...point('blockquote', 1), element: true}},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.textContent(), 'KeepYCD');
+            assert.equal(await body.locator('li:last-child').textContent(), 'Y');
+        });
+    add('heading-around-pasted-block',
+        '<h2 id="chapter">AB<p>CD</p><em>EF</em></h2>',
+        {kind: 'format', format: 'h3', start: point('h2 p', 1), collapsed: true},
+        async body => assert.equal((await fuzzSnapshot(body.page())).html,
+            '<h2 id="chapter">AB</h2><h3>CD</h3><h2><em>EF</em></h2>'));
+    add('type-from-quote-into-nested-item',
+        '<blockquote><p>AB<strong>CD</strong></p></blockquote><ul><li>Outer<ol><li>EF<em>GH</em></li></ol></li></ul>', [
+            {kind: 'type', text: 'X', start: point('p', 1), end: point('ol li', 1), backwards: true},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.textContent(), 'AXYFGH');
+            assert.equal(await body.locator('blockquote p em').textContent(), 'GH');
+            assert.equal(await body.locator('ul, ol').count(), 0);
+        });
+    add('type-from-nested-item-into-later-item',
+        '<ul><li>Outer<ol><li>Keep</li><li>Drop</li></ol></li><li>Also</li><li>End<strong>After</strong> tail</li></ul>', [
+            {kind: 'type', text: 'X', start: point('ol li:last-child', 0), end: point('strong', 0), backwards: true},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.textContent(), 'OuterKeepXYAfter tail');
+            assert.deepEqual(await body.locator('ol li').allTextContents(), ['Keep', 'XYAfter tail']);
+            assert.equal(await body.locator('strong').textContent(), 'After');
+        });
+    add('type-across-cells-into-list-with-children',
+        '<table><tbody><tr><td><p>AB</p></td><td><ul><li>CD<ol><li>EF</li></ol></li></ul></td></tr></tbody></table>', [
+            {kind: 'type', text: 'X', start: point('p', 1), end: point('li', 1)},
+            continueTyping,
+        ], async body => {
+            assert.deepEqual(await body.locator('td').allTextContents(), ['AXY', 'DEF']);
+            assert.equal(await body.locator('td ul ol li').textContent(), 'EF');
+        });
+    add('enter-from-list-paragraph-into-formatted-text',
+        '<ul><li>Keep</li><li><p>Drop</p></li></ul><p>Also</p><p>End<strong>After</strong> tail</p>', [
+            {kind: 'enter', start: point('li p', 0), end: point('strong', 0), backwards: true},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.textContent(), 'KeepYAfter tail');
+            assert.equal(await body.locator('p').last().textContent(), 'YAfter tail');
+            assert.match(await body.locator('p').last().locator('strong').textContent(), /After$/u);
+        });
+    add('enter-from-heading-into-nested-list',
+        '<ul><li><blockquote><h2>AB</h2></blockquote><ul><li>Outer<ol><li>Nested</li></ol></li></ul>tail</li></ul>', [
+            {kind: 'enter', start: point('h2', 1), end: point('ul ul li', 0)},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.textContent(), 'AYOuterNestedtail');
+            assert.equal(await body.locator('h2').textContent(), 'A');
+            assert.equal(await body.locator('ul ul > li').textContent(), 'YOuterNested');
+        });
+    add('enter-from-heading-into-nested-quote',
+        '<ol><li><blockquote><h2>AB</h2><blockquote><p>CD<strong>EF</strong></p></blockquote>'
+        + '<ul><li>Nested</li></ul></blockquote></li></ol>', [
+            {kind: 'enter', start: point('h2', 1), end: point('p', 0)},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.textContent(), 'AYCDEFNested');
+            assert.equal(await body.locator('blockquote p').textContent(), 'YCDEF');
+            assert.equal(await body.locator('strong').textContent(), 'EF');
+        });
+    add('soft-break-from-code-into-nested-quote',
+        '<blockquote><pre>AB</pre><p>Drop</p><blockquote><p>CD<strong>EF</strong></p></blockquote>'
+        + '<ul><li>Nested</li></ul></blockquote>', [
+            {kind: 'linebreak', start: point('pre', 1), end: point('blockquote blockquote p', 1)},
+            continueTyping,
+        ], async body => {
+            assert.equal(await body.locator('pre').innerText(), 'A\nYDEF');
+            assert.equal(await body.locator('pre strong').textContent(), 'EF');
+            assert.equal(await body.locator('li').textContent(), 'Nested');
+        });
     add('enter-in-bare-list-quote', '<ol><li><blockquote>A<strong>B</strong></blockquote><ul><li>C</li></ul></li></ol>', [
         {kind: 'enter', start: point('strong', 0), collapsed: true},
         {kind: 'type', text: 'X', keepSelection: true},

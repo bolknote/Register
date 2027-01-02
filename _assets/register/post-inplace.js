@@ -1167,7 +1167,6 @@
         clone.querySelectorAll('p.post-editor-collapsed-boundary-paragraph').forEach((paragraph) => {
             paragraph.remove();
         });
-        removeTrailingEditorArtifacts(clone);
         clone.querySelectorAll('[data-post-editor-nowrap]').forEach((wrapper) => {
             wrapper.replaceWith(...wrapper.childNodes);
         });
@@ -1225,6 +1224,18 @@
             }
             if (span.attributes.length === 0) span.replaceWith(...span.childNodes);
         });
+        // A pasted paragraph can become a heading inside another heading.
+        // The HTML parser would close the outer heading at the inner one,
+        // silently dropping the heading style from all following text.
+        for (const heading of Array.from(clone.querySelectorAll(headingTags)).reverse()) {
+            if (!heading.querySelector(':scope > :is(' + headingTags + ')')) continue;
+            const replacement = document.createDocumentFragment();
+            splitParagraphs(heading, replacement);
+            heading.replaceWith(replacement);
+        }
+        // A browser-only span around BR can hide the empty final paragraph
+        // until its wrapper has been stripped. Save the same HTML on reopen.
+        removeTrailingEditorArtifacts(clone);
         return window.RegisterEditorHtmlBlocks.serialize(clone);
     }
 
@@ -3753,6 +3764,8 @@
     }
 
     const inlineFormatting = 'a, abbr, b, cite, code, del, em, i, ins, kbd, mark, nobr, s, small, span, strong, sub, sup, tt, u';
+    const headingTags = 'h1, h2, h3, h4, h5, h6';
+    const textBlocks = 'li, p, pre, blockquote, ' + headingTags;
 
     function normalizeListBreaks(body) {
         // WebKit can insert an orphan LI for a soft break after a block,
@@ -3849,61 +3862,94 @@
         if (!range || range.collapsed || !rangeIsInside(state.body, range)) return;
         const first = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
         const last = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
-        // Two different DOM points can represent the same visible caret.
-        // Native forward deletion would consume the next unselected grapheme.
-        const block = 'li, p, h1, h2, h3, h4, h5, h6, pre, blockquote, div, td, th';
-        if (first.closest(block) === last.closest(block) && range.toString() === ''
-            && !range.cloneContents().querySelector('br, hr, img, audio, video, table, [contenteditable="false"]')) {
-            event.preventDefault();
-            selection.collapseToStart();
-            return;
+        if (first.closest(formattingAttachment) || last.closest(formattingAttachment)) return;
+        // The end of a paragraph and the position just outside it can be
+        // the same visible caret. WebKit also backspaces into the preceding
+        // text when only a trailing BR is selected.
+        const block = textBlocks + ', div, td, th';
+        const start = first.closest(block);
+        const end = last.closest(block);
+        if (!start || !end || !state.body.contains(start) || !state.body.contains(end)) return;
+        if ((start.contains(end) || end.contains(start)) && range.toString() === '') {
+            const content = range.cloneContents();
+            if (!content.querySelector('hr, img, audio, video, table, [contenteditable="false"]')) {
+                if (!content.querySelector('br')) {
+                    event.preventDefault();
+                    selection.collapseToStart();
+                    return;
+                }
+                if (start === end && start.matches(textBlocks) && !content.querySelector(formattingBlock)) {
+                    event.preventDefault();
+                    range.deleteContents();
+                    if (!inlineFragmentHasContent(start)) start.append(document.createElement('br'));
+                    selectRange(state, range);
+                    state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: event.inputType}));
+                    return;
+                }
+            }
         }
         const item = first.closest('li');
-        if (!item || !state.body.contains(item)) return;
         const outer = last.closest('li');
-        const deletion = range.cloneRange();
-        const caret = range.cloneRange();
-        if (outer !== item && outer?.contains(item) && state.body.contains(outer)) {
-            // Firefox can delete the parent's remaining text when merging
-            // a nested LI back into it. Track the start of the surviving suffix.
-            caret.collapse(false);
-        } else {
-            const following = last.closest('p, h1, h2, h3, h4, h5, h6, pre');
-            if (!following || item.contains(following)) return;
-            const prefix = document.createRange();
-            prefix.selectNodeContents(following); prefix.setEnd(range.endContainer, range.endOffset);
-            const contents = prefix.cloneContents();
-            if (contents.textContent !== '' || contents.querySelector('img, audio, video, br, hr, [data-post-html-source]')) return;
-            // Leave an entirely unselected following paragraph intact.
-            deletion.setEndBefore(following);
-            caret.selectNodeContents(following);
-            caret.collapse(true);
-        }
+        const intoParent = item && outer !== item && outer?.contains(item) && state.body.contains(outer);
+        const fromList = item && state.body.contains(item) && end.matches('p, pre, blockquote, ' + headingTags)
+            && !item.contains(end) && !end.contains(item);
+        // Firefox's native join can drop every inline sibling after the
+        // first remaining text node in a heading, quote or paragraph.
+        const join = start.matches(textBlocks) && end.matches(textBlocks)
+            && !start.contains(end) && !end.contains(start)
+            && (start.matches(headingTags) || end.matches('blockquote, pre, ' + headingTags));
+        if (!intoParent && !fromList && !join) return;
+
         event.preventDefault();
-        deletion.deleteContents();
-        if (item.isConnected && item.textContent === '' && !item.querySelector('img, audio, video, table, hr, [data-post-html-source]')) {
-            const list = item.parentElement;
-            item.remove();
-            if (!list.children.length) list.remove();
-        }
-        // Continue in the original item if it still has a prefix.
-        if (item.isConnected) {
-            caret.selectNodeContents(item);
-            caret.collapse(false);
+        const caret = range.cloneRange();
+        caret.collapse(true);
+        const suffix = range.cloneRange();
+        suffix.collapse(false);
+        range.deleteContents();
+        if (intoParent || fromList) {
+            if (item.textContent === '' && !item.querySelector('img, audio, video, table, hr, [data-post-html-source]')) {
+                const list = item.parentElement;
+                item.remove();
+                if (!list.children.length) list.remove();
+                caret.setStart(suffix.startContainer, suffix.startOffset);
+                caret.collapse(true);
+            }
+        } else {
+            joinSelectionSuffix(state.body, start, end);
         }
         selectRange(state, caret);
         state.body.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: event.inputType}));
     }
 
-    // When Firefox merges a heading or list item with a later paragraph it
-    // can discard the paragraph's unselected inline siblings. Keep the
-    // insertion point at the start, even if the range spans a whole table.
+    // Move inline text only. Keep nested lists, media and other cells intact.
+    function joinSelectionSuffix(body, from, to) {
+        if (from.closest('td, th') !== to.closest('td, th')
+            || to.querySelector(formattingBlock + ', img, video, audio, [contenteditable="false"]')) return;
+        if (to.tagName === 'LI' || from.tagName === 'PRE'
+            || (from.tagName !== 'LI' && from.parentElement === to.parentElement)) {
+            from.append(...to.childNodes);
+        } else if (inlineFragmentHasContent(to)) return;
+
+        // The last selected item may have been the only child of a nested list.
+        let empty = to.parentElement;
+        to.remove();
+        while (empty !== body && empty.matches('li, ul, ol, blockquote')
+            && !empty.children.length && !empty.textContent.trim()) {
+            const parent = empty.parentElement;
+            empty.remove();
+            empty = parent;
+        }
+    }
+
+    // Native block joins can drop inline siblings in Firefox or move an
+    // unselected suffix past a nested list in Chromium.
     function replaceBlockSelection(event, state, softBreak = false) {
         if (event.defaultPrevented || event.target !== state.body) return;
         const lineBreak = softBreak || event.inputType === 'insertLineBreak';
+        const paragraph = event.inputType === 'insertParagraph';
         const composition = event.inputType === 'insertCompositionText';
-        if (!lineBreak && event.inputType !== 'insertText' && !composition) return;
-        if (!lineBreak && !event.data) return;
+        const typing = (event.inputType === 'insertText' || composition) && Boolean(event.data);
+        if (!lineBreak && !paragraph && !typing) return;
         if (!composition && !event.cancelable) return;
         const selection = window.getSelection();
         if (!selection || (!softBreak && selection.isCollapsed) || selection.rangeCount !== 1) return;
@@ -3911,45 +3957,48 @@
         if (!rangeIsInside(state.body, range)) return;
         const first = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
         const last = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
-        const headings = 'h1, h2, h3, h4, h5, h6';
-        const source = 'li, ' + headings;
-        const from = first.closest(source + ', p, pre, td, th');
-        const to = last.closest('p');
+        const from = first.closest(textBlocks + ', td, th');
+        const to = last.closest(textBlocks);
         if (!from || !state.body.contains(from) || first.closest(formattingAttachment) || last.closest(formattingAttachment)) return;
-        // Chromium can discard the entire list when replacing a range that
-        // ends in the parent item's text after a deeply nested list.
-        const item = first.closest('li');
-        const outer = last.closest('li');
-        const nested = item && outer && item !== outer && outer.contains(item) && state.body.contains(outer);
-        const merge = from.matches(source) && to && !from.contains(to) && !to.contains(from);
-        const inside = softBreak && from.matches('pre, ' + headings) && from.contains(last);
-        if (!inside && !nested && !merge) return;
+        const startItem = first.closest('li');
+        const endItem = last.closest('li');
+        const separate = to && state.body.contains(to) && !from.contains(to) && !to.contains(from);
+        const acrossLists = endItem && state.body.contains(endItem) && startItem?.parentElement !== endItem.parentElement;
+        const intoQuote = startItem && to?.tagName === 'BLOCKQUOTE' && state.body.contains(to) && to.contains(startItem);
+        const intoParagraph = separate && to.tagName === 'P' && from.matches('li, pre, blockquote, ' + headingTags);
+        const inside = softBreak && from.matches('pre, ' + headingTags) && from.contains(last);
+        if (paragraph) {
+            if (!separate || (!startItem && !endItem && !intoParagraph) || !from.matches(textBlocks)) return;
+        } else if (!inside && !acrossLists && !intoQuote && !intoParagraph) return;
 
         // Composition must continue natively. For cancelable input WebKit
         // would apply the original target range a second time after deletion.
         if (!composition) event.preventDefault();
         if (softBreak) state.history?.before('insertLineBreak');
         const caret = range.cloneRange();
-        caret.collapse(true);
+        // Enter already has a paragraph boundary. Continue in the surviving
+        // end block instead of splitting the surrounding list a second time.
+        caret.collapse(!paragraph);
         range.deleteContents();
-        if (merge && from.tagName !== 'LI' && from.parentElement === to.parentElement) {
-            from.append(...to.childNodes);
-            to.remove();
-        } else if (merge && !inlineFragmentHasContent(to)) {
-            to.remove();
-        }
-        if (composition) {
-            selectRange(state, caret);
-            return;
-        }
-        const inserted = lineBreak ? document.createElement('br') : document.createTextNode(event.data);
-        caret.insertNode(inserted);
-        caret.setStartAfter(inserted);
-        caret.collapse(true);
-        if (inside) {
-            const tail = caret.cloneRange();
-            tail.setEnd(from, from.childNodes.length);
-            if (!inlineFragmentHasContent(tail.cloneContents())) inserted.after(document.createElement('br'));
+        if (paragraph) {
+            for (const block of [from, to]) {
+                if (!inlineFragmentHasContent(block)) block.append(document.createElement('br'));
+            }
+        } else {
+            if (separate) joinSelectionSuffix(state.body, from, to);
+            if (composition) {
+                selectRange(state, caret);
+                return;
+            }
+            const inserted = lineBreak ? document.createElement('br') : document.createTextNode(event.data);
+            caret.insertNode(inserted);
+            caret.setStartAfter(inserted);
+            caret.collapse(true);
+            if (inside) {
+                const tail = caret.cloneRange();
+                tail.setEnd(from, from.childNodes.length);
+                if (!inlineFragmentHasContent(tail.cloneContents())) inserted.after(document.createElement('br'));
+            }
         }
         selectRange(state, caret);
         state.body.dispatchEvent(new InputEvent('input', {
@@ -4235,8 +4284,9 @@
         }
     }
 
-    function splitParagraphs(source, target, {start, end}) {
+    function splitParagraphs(source, target, {start, end} = {}) {
         liftInlineBlocks(source);
+        const heading = source.matches(headingTags);
         let paragraph = null;
         Array.from(source.childNodes).forEach(node => {
             if (node instanceof Text && node.length === 0) return;
@@ -4248,7 +4298,8 @@
                 target.append(node);
             } else {
                 if (!paragraph) {
-                    paragraph = document.createElement('p');
+                    paragraph = heading ? source.cloneNode(false) : document.createElement('p');
+                    if (heading) source.removeAttribute('id');
                     target.append(paragraph);
                 }
                 paragraph.append(node);
