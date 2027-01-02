@@ -108,8 +108,7 @@ final readonly class ReactionController implements ControllerInterface
             $reaction,
             $userId,
         );
-        $this->pageCache->invalidateFirstPage();
-        $this->pageCache->invalidateContent($contentId);
+        $this->pageCache->invalidateReactions($contentId);
 
         return $this->stateResponse($state);
     }

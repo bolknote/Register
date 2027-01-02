@@ -36,6 +36,55 @@ final class EarlyPageCacheTest extends TestCase
         return $this->cache ?? throw new \LogicException('The cache fixture has not been initialized.');
     }
 
+    public function testAssetMissIsBoundToOneAnonymousUrlAndCannotConcealNewContent(): void
+    {
+        $server = $this->request(['REQUEST_URI' => '/archive/missing.js?123']);
+        $cache = $this->cache();
+        self::assertNull($cache->lookup($server));
+        $cache->rememberMissingAsset($server, 1_000);
+        self::assertSame(404, $cache->lookup($server, 1_001)['status'] ?? null);
+        self::assertSame(404, $cache->lookup(['REQUEST_METHOD' => 'HEAD'] + $server, 1_001)['status'] ?? null);
+        foreach ([
+            ['HTTP_HOST' => 'other.test'], ['HTTPS' => 'on'], ['REQUEST_URI' => '/archive/missing.js'],
+            ['REQUEST_URI' => '/archive/missing.js?124'], ['HTTP_COOKIE' => 'viewer=test'],
+            ['HTTP_AUTHORIZATION' => 'Bearer test'], ['HTTP_CACHE_CONTROL' => 'no-cache'],
+            ['REQUEST_METHOD' => 'POST'], ['HTTP_X_REGISTER_NAVIGATION' => 'partial'],
+        ] as $override) {
+            self::assertNull($cache->lookup($override + $server, 1_001));
+        }
+
+        self::assertNull($cache->lookup($server, 1_001, databaseUnavailable: true));
+        self::assertNull($cache->lookup($server, 4_600));
+        mkdir($this->directory . '/archive');
+        file_put_contents($this->directory . '/archive/missing.js', '/* now available */');
+        self::assertNull($cache->lookup($server, 1_002));
+
+        $other = $this->request(['REQUEST_URI' => '/another.css.map']);
+        $cache->rememberMissingAsset($other);
+        self::assertSame(404, $cache->lookup($other)['status'] ?? null);
+        $cache->invalidate();
+        self::assertNull($cache->lookup($other));
+        $cache->rememberMissingAsset($other);
+        $fresh = new EarlyPageCache($this->directory . '/cache', $this->directory);
+        self::assertNull($fresh->lookup($other));
+    }
+
+    public function testMissingAssetsDoNotCacheArbitraryRequestsOrEvictPublicPages(): void
+    {
+        $cache = $this->cache();
+        self::assertTrue($cache->store($this->request(), $this->headers(), 'still warm'));
+        foreach (['/read', '/feed.json', '/old.php', '/x/../y.js', '/a.js?preview=1', '/a.js?v=1&b=2', '/asset.js/'] as $uri) {
+            $server = $this->request(['REQUEST_URI' => $uri]);
+            $cache->rememberMissingAsset($server);
+            self::assertNull($cache->lookup($server));
+        }
+
+        self::assertDirectoryDoesNotExist($this->directory . '/cache/early-pages-v1/missing');
+        $cache->rememberMissingAsset($this->request(['REQUEST_URI' => '/asset.js?v=abcdef']));
+        self::assertSame('still warm', $this->hit()['body']);
+        self::assertCount(1, $this->snapshots());
+    }
+
     public function testDependencyChangesInvalidateOnlySnapshotsThatRenderedThatDependency(): void
     {
         $dependency = 'recommendations:example';
@@ -674,7 +723,7 @@ final class EarlyPageCacheTest extends TestCase
     /** @return list<string> */
     private function snapshots(): array
     {
-        $files = glob($this->directory . '/cache/early-pages-v1/*/*.json');
+        $files = glob($this->directory . '/cache/early-pages-v1/[a-f0-9][a-f0-9]/*.json');
         self::assertNotFalse($files);
         return $files;
     }

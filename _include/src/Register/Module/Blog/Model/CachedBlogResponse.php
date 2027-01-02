@@ -15,7 +15,10 @@ use Register\Core\Http\Cache\EarlyPageCache;
 /** Serializable HTTP response snapshot stored before request-level CSP and compression processing. */
 final readonly class CachedBlogResponse
 {
-    /** @param array<string, list<string|null>> $headers */
+    /**
+     * @param array<string, list<string|null>> $headers
+     * @param array<string, string>|null $dependencies
+     */
     private function __construct(
         private string $content,
         private int    $status,
@@ -25,9 +28,11 @@ final readonly class CachedBlogResponse
         private ?int    $validUntil,
         private ?int    $refreshAt,
         private ?string $headerToken,
+        private ?array  $dependencies,
     ) {
     }
 
+    /** @param array<string, string> $dependencies */
     public static function fromResponse(
         Response $response,
         ?string $dependencyVersion = null,
@@ -35,6 +40,7 @@ final readonly class CachedBlogResponse
         ?string $dependencyScope = null,
         ?int $refreshAt = null,
         ?string $headerToken = null,
+        array $dependencies = [],
     ): ?self
     {
         $content = $response->getContent();
@@ -54,7 +60,15 @@ final readonly class CachedBlogResponse
             $validUntil,
             $refreshAt,
             $headerToken,
+            $dependencies,
         );
+    }
+
+    /** @return array<string, string> */
+    public function dependencies(): array
+    {
+        // Serialized snapshots from earlier releases lack this property.
+        return $this->dependencies ?? [];
     }
 
     public function matchesDependencyVersion(?string $dependencyVersion): bool

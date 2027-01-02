@@ -139,6 +139,14 @@ OfflineCachePolicy::apply(
     $app->container->get(AuthProvider::class)->hasAuthenticatedPublicSession($request),
 );
 
+if ($registerEarlyPageCache instanceof EarlyPageCache && $response->isNotFound()
+    && $request->attributes->getBoolean(EarlyPageCache::MISSING_ASSET_ATTRIBUTE)
+    && !$response->headers->hasCacheControlDirective('no-store')
+    && $response->headers->getCookies() === [] && !$app->container->get(PDO::class)->inTransaction()
+) {
+    $registerEarlyPageCache->rememberMissingAsset($registerEarlyServer);
+}
+
 if ($registerEarlyPageCache instanceof EarlyPageCache && in_array($response->getStatusCode(), [200, 405], true)
     && !$app->container->get(PDO::class)->inTransaction()
 ) {
@@ -172,7 +180,7 @@ if ($registerEarlyPageCache instanceof EarlyPageCache && in_array($response->get
         $request->attributes->get(EarlyPageCache::CONTENT_ATTRIBUTE),
         min(is_string($deadline) && ctype_digit($deadline) ? (int)$deadline : PHP_INT_MAX, $publicDeadline ?? PHP_INT_MAX),
         statusCode: $response->getStatusCode(),
-        dependencies: $request->attributes->get(EarlyPageCache::DEPENDENCIES_ATTRIBUTE, []),
+        dependencies: $pageCache->responseDependencies() + $request->attributes->all(EarlyPageCache::DEPENDENCIES_ATTRIBUTE),
         feedChannel: $request->attributes->get(EarlyPageCache::FEED_ATTRIBUTE),
         nonce: $trustedInlineElementNum > 0 ? $scriptNonce : null,
         refreshAt: $pageCache->refreshAt(),

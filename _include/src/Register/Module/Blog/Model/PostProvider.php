@@ -76,14 +76,14 @@ readonly class PostProvider
     }
 
     /** @throws DbLayerException */
-    public function hasPublishedPost(string $slug): bool
+    public function hasPublishedPost(string $slug, bool $includeFuture = false): bool
     {
         return (int)$this->dbLayer
             ->select('COUNT(*)')
             ->from(ContentSchema::TABLE_NAME)
             ->where('content_type = :content_type')->setParameter('content_type', ContentType::POST->value)
             ->andWhere('slug = :slug')->setParameter('slug', $slug)
-            ->andWhere(PostVisibility::condition())
+            ->andWhere($includeFuture ? 'published = 1' : PostVisibility::condition())
             ->execute()
             ->result() > 0;
     }

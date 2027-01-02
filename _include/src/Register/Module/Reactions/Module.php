@@ -88,6 +88,7 @@ final class Module implements ContainerModuleInterface, ContainerAwareListenerMo
             }
 
             if (preg_match(self::MARKER_PATTERN, $text) !== 1) {
+                $container->get(BlogPageCache::class)->dependOnReactions([$event->contentId]);
                 $reactions = $container->get(ReactionRenderer::class)->render($event->contentId);
                 $event->template->putInPlaceholder('text', $text . "\n" . $reactions);
             }
@@ -105,7 +106,9 @@ final class Module implements ContainerModuleInterface, ContainerAwareListenerMo
                 $contentIdsByMarker[$match[0]] = new ContentId(ContentType::from($match[1]), (int)$match[2]);
             }
 
-            $rendered = $container->get(ReactionRenderer::class)->renderMany(array_values($contentIdsByMarker));
+            $ids = array_values($contentIdsByMarker);
+            $container->get(BlogPageCache::class)->dependOnReactions($ids);
+            $rendered = $container->get(ReactionRenderer::class)->renderMany($ids);
             foreach ($contentIdsByMarker as $marker => $contentId) {
                 $event->htmlTemplate->registerPlaceholder($marker, $rendered[(string)$contentId]);
             }

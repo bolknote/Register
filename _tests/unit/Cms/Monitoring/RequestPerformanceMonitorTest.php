@@ -61,6 +61,19 @@ final class RequestPerformanceMonitorTest extends Unit
         self::assertStringNotContainsString('192.0.2.1', $contents);
         self::assertStringNotContainsString('SELECT 1', $contents);
         $record = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+        self::assertArrayHasKey('opcache', $record);
+        self::assertStringNotContainsString(__DIR__, $contents);
+        if (\function_exists('opcache_get_status') && \is_array(register_call_without_warnings(static fn(): array|false => opcache_get_status(false)))) {
+            self::assertIsArray($record['opcache']);
+            self::assertArrayNotHasKey('scripts', $record['opcache']);
+            self::assertIsBool($record['opcache']['opcache_enabled']);
+            self::assertIsInt($record['opcache']['free_memory']);
+            self::assertIsInt($record['opcache']['misses']);
+            self::assertIsInt($record['opcache']['oom_restarts']);
+        } else {
+            self::assertNull($record['opcache']);
+        }
+
         self::assertSame(1, $record['db_queries']);
         self::assertSame(1, $record['db_connect_attempts']);
         self::assertNull($record['db_connect_error']);

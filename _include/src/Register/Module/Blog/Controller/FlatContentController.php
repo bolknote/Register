@@ -5,6 +5,7 @@ declare(strict_types = 1);
 namespace Register\Module\Blog\Controller;
 
 use Register\Content\ContentId;
+use Register\Core\Http\Cache\EarlyPageCache;
 use Register\Core\Http\Cache\QueryParameterDependencies;
 use Register\Module\Blog\Model\BlogPageCache;
 use Register\Module\Blog\Model\BlogResponseCachePolicy;
@@ -71,8 +72,12 @@ readonly class FlatContentController implements ControllerInterface
     {
         $article = $this->articleProvider->articleFromPath($request->getPathInfo(), true);
         if ($article !== null) {
-            $response = $this->pageController->handle($request);
             $articleId = (int)($article['id'] ?? 0);
+            if ($articleId > 0) {
+                $this->pageCache->dependOnReactions([ContentId::page($articleId)]);
+            }
+
+            $response = $this->pageController->handle($request);
             if ($articleId > 0 && $response->getStatusCode() === Response::HTTP_OK) {
                 $contentId = ContentId::page($articleId);
                 $response->headers->set(ContentViewResponseProcessor::CONTENT_ID_HEADER, (string)$contentId);
@@ -102,6 +107,12 @@ readonly class FlatContentController implements ControllerInterface
         }
 
         $response = $this->postController->handle($request);
+        // A post with a future publication date can become visible without a database write.
+        if ($rememberContent && $response->isNotFound() && EarlyPageCache::isAssetUri($path)
+            && !$this->postProvider->hasPublishedPost($slug, includeFuture: true)) {
+            $request->attributes->set(EarlyPageCache::MISSING_ASSET_ATTRIBUTE, true);
+        }
+
         $contentId = $request->attributes->get(self::CONTENT_ID_ATTRIBUTE);
         if ($contentId instanceof ContentId && $response->getStatusCode() === Response::HTTP_OK) {
             $response->headers->set(ContentViewResponseProcessor::CONTENT_ID_HEADER, (string)$contentId);

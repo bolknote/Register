@@ -102,13 +102,12 @@ final readonly class ReactionAggregateRepository
         }
 
         if ($targetType === ReactionAggregateTargetType::POST) {
-            $this->pageCache->invalidateFirstPage($deferUntilCommit);
-            $this->pageCache->invalidateContent(ContentId::post($targetId), $deferUntilCommit);
+            $this->pageCache->invalidateReactions(ContentId::post($targetId), $deferUntilCommit);
         } elseif ($targetType === ReactionAggregateTargetType::PAGE) {
-            $this->pageCache->invalidateContent(ContentId::page($targetId), $deferUntilCommit);
+            $this->pageCache->invalidateReactions(ContentId::page($targetId), $deferUntilCommit);
         } elseif ($targetType === ReactionAggregateTargetType::COMMENT) {
             if ($contentId instanceof ContentId) {
-                $this->pageCache->invalidateContent($contentId, $deferUntilCommit);
+                $this->pageCache->invalidateReactions($contentId, $deferUntilCommit);
             } else {
                 // Callers that cannot identify the owning content retain the safe
                 // fallback. Bulk import supplies it and therefore stays targeted.

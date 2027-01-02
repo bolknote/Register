@@ -67,6 +67,8 @@ final class BlogPageCache implements StatefulServiceInterface
 
     private const int PUBLIC_RESPONSE_LIFETIME = 86_400;
 
+    private const string LARGE_REACTION_LIST = 'reactions:large-list';
+
     /** Only crawler/prefetch HTML changed; keep ordinary reader responses warm. */
     private const string NON_INTERACTIVE_RESPONSE_SUFFIX = '_noninteractive_v2';
 
@@ -94,6 +96,9 @@ final class BlogPageCache implements StatefulServiceInterface
 
     /** @var array{token:string,expires:int}|null */
     private ?array $headerToken = null;
+
+    /** @var array<string, string> Dependencies captured before reading counts, shared by both cache layers. */
+    private array $dependencies = [];
 
     /** @param (\Closure(): array{token:string,expires:int})|null $issueHeaderToken */
     public function __construct(
@@ -328,6 +333,57 @@ final class BlogPageCache implements StatefulServiceInterface
         );
     }
 
+    /** @param list<ContentId> $ids */
+    public function dependOnReactions(array $ids): void
+    {
+        $cache = $this->earlyPageCache;
+        if (!$this->buildingResponse || $cache === null || !$cache->isEnabled()) {
+            return;
+        }
+
+        // Leave one slot for recommendations. Long lists share one version, never truncate a list of IDs.
+        if (count($ids) >= EarlyPageCache::MAX_DEPENDENCIES) {
+            $this->dependencies[self::LARGE_REACTION_LIST] ??= $cache->dependencyVersion(self::LARGE_REACTION_LIST);
+            return;
+        }
+
+        foreach ($ids as $id) {
+            $key = 'reactions:' . (string)$id;
+            $this->dependencies[$key] ??= $cache->dependencyVersion($key);
+        }
+    }
+
+    /** @return array<string, string> */
+    public function responseDependencies(): array
+    {
+        return $this->dependencies;
+    }
+
+    public function invalidateReactions(ContentId $id, bool $deferUntilCommit = false): void
+    {
+        if ($this->disabled) {
+            return;
+        }
+
+        $cache = $this->earlyPageCache;
+        if ($cache === null || !$cache->isEnabled()) {
+            $this->invalidateFirstPage($deferUntilCommit);
+            $this->invalidateContent($id, $deferUntilCommit);
+            return;
+        }
+
+        foreach (['reactions:' . (string)$id, self::LARGE_REACTION_LIST] as $key) {
+            $invalidate = static function () use ($cache, $key): void {
+                $cache->invalidateDependency($key);
+            };
+            if ($deferUntilCommit) {
+                $this->afterCommitOnlyOnce($key, $invalidate);
+            } else {
+                $this->afterCommitOnce($key, $invalidate);
+            }
+        }
+    }
+
     public function invalidateContent(ContentId $contentId, bool $deferUntilCommit = false): void
     {
         if ($this->disabled) {
@@ -543,6 +599,7 @@ final class BlogPageCache implements StatefulServiceInterface
     #[\Override]
     public function clearState(): void
     {
+        $this->dependencies = [];
         // Transaction-level coalescing is owned by PDO and is reset on commit or rollback.
         $this->buildingResponse = false;
         $this->currentResponseInvalidationAt = null;
@@ -564,6 +621,7 @@ final class BlogPageCache implements StatefulServiceInterface
 
     private function beginResponse(): void
     {
+        $this->dependencies = [];
         $this->buildingResponse = true;
         $this->currentResponseInvalidationAt = null;
         $this->refreshAt = null;
@@ -632,13 +690,14 @@ final class BlogPageCache implements StatefulServiceInterface
 
             $scope = $contentScoped ? $response->headers->get(ContentViewResponseProcessor::CONTENT_ID_HEADER) : null;
             $version = $this->responseDependencyVersion($contentScoped, $scope, $publicIdentity, $fragmentKey);
-            if ($before !== $this->generation(self::PUBLIC_RESPONSE_GENERATION)) {
+            if ($before !== $this->generation(self::PUBLIC_RESPONSE_GENERATION)
+                || $this->earlyPageCache?->dependenciesMatch($this->dependencies) === false) {
                 $save = false;
 
                 return $response;
             }
 
-            $cached = CachedBlogResponse::fromResponse($response, $version, $validUntil, $scope, $this->refreshAt, $headerToken['token'] ?? null);
+            $cached = CachedBlogResponse::fromResponse($response, $version, $validUntil, $scope, $this->refreshAt, $headerToken['token'] ?? null, $this->dependencies);
             if (!$cached instanceof CachedBlogResponse || !$cached->isFreshAt(($this->clock)())) {
                 $save = false;
 
@@ -655,7 +714,9 @@ final class BlogPageCache implements StatefulServiceInterface
 
             $version = $this->responseDependencyVersion($contentScoped, $value->dependencyScope(), $publicIdentity, $fragmentKey);
             if ($value->matchesDependencyVersion($version) && $value->isFreshAt(($this->clock)())
+                && $this->earlyPageCache?->dependenciesMatch($value->dependencies()) !== false
                 && ($value->headerToken() === null || $this->issueHeaderToken !== null)) {
+                $this->dependencies = $value->dependencies();
                 $this->refreshAt = $value->refreshAt();
                 $this->headerToken = $value->headerToken() !== null ? $this->issueHeaderToken?->__invoke() : null;
                 return $this->markResponse($value->toResponse($this->headerToken['token'] ?? null), $key, $miss);
@@ -671,7 +732,10 @@ final class BlogPageCache implements StatefulServiceInterface
             $this->expirePublicResponse();
         }
 
-        return $this->markResponse($factory(), $key, true);
+        // This last-resort render has no dependency snapshot for the outer cache.
+        $response = $factory();
+        $response->headers->addCacheControlDirective('no-store');
+        return $this->markResponse($response, $key, true);
     }
 
     private function markResponse(Response $response, string $key, bool $miss): Response

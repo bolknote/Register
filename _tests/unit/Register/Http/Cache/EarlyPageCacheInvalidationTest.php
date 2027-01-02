@@ -11,6 +11,7 @@ use Register\Core\Pdo\PDO;
 use Register\Module\Blog\Model\BlogPageCache;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\Response;
 
 final class EarlyPageCacheInvalidationTest extends TestCase
 {
@@ -88,6 +89,92 @@ final class EarlyPageCacheInvalidationTest extends TestCase
         $this->blog()->invalidateCommentChange(ContentId::post(1), deferUntilCommit: true);
         $this->pdo()->commit();
         self::assertNull($this->early()->lookup($this->request()));
+    }
+
+    public function testReactionsInvalidateOnlyListsThatShowTheItemIncludingOnAnInnerHit(): void
+    {
+        $blog = $this->blog();
+        $post = ContentId::post(7);
+        $render = static function () use ($blog, $post): Response {
+            $blog->dependOnReactions([$post, ContentId::post(12)]);
+            return new Response('list');
+        };
+        $variant = 'full_new_visitor';
+        $blog->publicResponse($variant, '/list', $render);
+        $initial = $blog->responseDependencies();
+        self::assertCount(2, $initial);
+        $blog->clearState();
+        $blog->invalidateReactions(ContentId::page(7));
+        $blog->invalidateReactions(ContentId::post(99));
+
+        $hit = $blog->publicResponse($variant, '/list', static fn(): Response => new Response('unexpected'));
+        self::assertSame('list', $hit->getContent());
+        self::assertSame($initial, $blog->responseDependencies());
+
+        $this->pdo()->beginTransaction();
+        $blog->invalidateReactions($post, deferUntilCommit: true);
+        self::assertTrue($this->early()->dependenciesMatch($initial));
+        $this->pdo()->rollBack();
+        self::assertTrue($this->early()->dependenciesMatch($initial));
+        $this->pdo()->beginTransaction();
+        $blog->invalidateReactions($post, deferUntilCommit: true);
+        $this->pdo()->commit();
+        self::assertFalse($this->early()->dependenciesMatch($initial));
+        self::assertNotNull($this->early()->lookup($this->request()));
+        $blog->clearState();
+        $blog->publicResponse($variant, '/list', $render);
+        self::assertNotSame($initial, $blog->responseDependencies());
+    }
+
+    public function testInnerCacheStillWorksWithEarlyCacheDisabled(): void
+    {
+        $disabled = new EarlyPageCache($this->directory . '/cache', $this->directory, disabled: true);
+        $blog = new BlogPageCache(new ArrayAdapter(), earlyPageCache: $disabled);
+        $post = ContentId::post(8);
+        $blog->firstResponse('full_bot', static function () use ($blog, $post): Response {
+            $blog->dependOnReactions([$post]);
+            return new Response('before');
+        });
+        self::assertSame([], $blog->responseDependencies());
+        $render = static fn(): Response => new Response('after');
+        self::assertSame('before', $blog->firstResponse('full_bot', $render)->getContent());
+        $blog->invalidateReactions($post);
+        self::assertSame('after', $blog->firstResponse('full_bot', $render)->getContent());
+    }
+
+    public function testReactionChangingWhileRenderingCannotBeCached(): void
+    {
+        $blog = $this->blog();
+        $post = ContentId::post(1);
+        $blog->firstResponse('full_bot', static function () use ($blog, $post): Response {
+            $blog->dependOnReactions([$post]);
+            $blog->invalidateReactions($post);
+            return new Response('obsolete');
+        });
+        self::assertFalse($this->early()->dependenciesMatch($blog->responseDependencies()));
+        self::assertSame('new', $blog->firstResponse('full_bot', static fn(): Response => new Response('new'))->getContent());
+    }
+
+    public function testReactionRollbackRetiresIntermediateCountsAndLongListsStayBounded(): void
+    {
+        $blog = $this->blog();
+        $posts = array_map(ContentId::post(...), range(1, 25));
+        $render = static function () use ($blog, $posts): Response {
+            $blog->dependOnReactions($posts);
+            return new Response('long list');
+        };
+        $blog->firstResponse('full_bot', $render);
+        $versions = $blog->responseDependencies();
+        self::assertCount(1, $versions);
+        $this->pdo()->beginTransaction();
+        $blog->invalidateReactions(ContentId::post(25));
+        self::assertFalse($this->early()->dependenciesMatch($versions));
+        $blog->firstResponse('full_bot', $render);
+        $intermediate = $blog->responseDependencies();
+        self::assertTrue($this->early()->dependenciesMatch($intermediate));
+        $this->pdo()->rollBack();
+        self::assertFalse($this->early()->dependenciesMatch($intermediate));
+        self::assertNotNull($this->early()->lookup($this->request()));
     }
 
     private function fresh(): EarlyPageCache

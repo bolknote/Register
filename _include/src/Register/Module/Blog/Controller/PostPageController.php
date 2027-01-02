@@ -229,6 +229,8 @@ class PostPageController extends BlogController
         $template->putInPlaceholder('commented', $isSharedResponse || $isPrivatePreview || $commentsClosedByAge ? 0 : $row['commented']);
         if (!$isPrivatePreview && (bool)$row['commented'] && $this->showComments->get() && $template->hasPlaceholder('<!-- register_comments -->')) {
             $this->liveUpdates->subscribeComments($contentId);
+            // The thread reads imported reactions before the post footer is rendered.
+            $this->pageCache->dependOnReactions([$contentId]);
             $template->putInPlaceholder(
                 'comments',
                 $this->commentRenderer->renderRegion($contentId, $request, $request->getPathInfo())

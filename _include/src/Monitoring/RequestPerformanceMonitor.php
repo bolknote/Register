@@ -78,10 +78,56 @@ final readonly class RequestPerformanceMonitor
                 'db_slowest_ms' => round($metrics['slowest_seconds'] * 1000.0, 1),
                 'peak_memory_bytes' => memory_get_peak_usage(true),
                 ...($this->resourceUsage?->metrics() ?? []),
+                'opcache' => $this->opcacheMetrics(),
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             $this->append($line . "\n");
         } catch (\Throwable) {
             // Performance telemetry must never affect a response.
+        }
+    }
+
+    /** @return array<string, bool|int>|null Null also covers hosts restricting the status API. */
+    private function opcacheMetrics(): ?array
+    {
+        if (!\function_exists('opcache_get_status')) {
+            return null;
+        }
+
+        try {
+            // Never enumerate scripts on a shared server. Counters describe the pool, not this request.
+            $status = register_call_without_warnings(static fn(): array|false => opcache_get_status(false));
+            if (!\is_array($status)) {
+                return null;
+            }
+
+            $metrics = [];
+            foreach (['opcache_enabled', 'cache_full', 'restart_pending', 'restart_in_progress'] as $name) {
+                if (\is_bool($status[$name] ?? null)) {
+                    $metrics[$name] = $status[$name];
+                }
+            }
+
+            foreach (['used_memory', 'free_memory', 'wasted_memory'] as $name) {
+                if (\is_int($status['memory_usage'][$name] ?? null)) {
+                    $metrics[$name] = $status['memory_usage'][$name];
+                }
+            }
+
+            foreach (['num_cached_scripts', 'num_cached_keys', 'max_cached_keys', 'hits', 'misses',
+                'start_time', 'last_restart_time', 'oom_restarts', 'hash_restarts', 'manual_restarts'] as $name) {
+                if (\is_int($status['opcache_statistics'][$name] ?? null)) {
+                    $metrics[$name] = $status['opcache_statistics'][$name];
+                }
+            }
+
+            if (\function_exists('opcache_is_script_cached')) {
+                $metrics['bootstrap_cached'] = register_call_without_warnings(static fn(): bool => opcache_is_script_cached(\dirname(__DIR__, 2) . '/common.php'));
+            }
+
+            return $metrics;
+        } catch (\Throwable) {
+            // An inaccessible OPcache must not cost us the entire slow request sample.
+            return null;
         }
     }
 

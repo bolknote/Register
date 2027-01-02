@@ -17,17 +17,23 @@ final class EarlyPageCache
 
     public const string DEPENDENCIES_ATTRIBUTE = '_register_early_dependencies';
 
+    public const string MISSING_ASSET_ATTRIBUTE = '_register_early_missing_asset';
+
     public const string FEED_ATTRIBUTE = '_register_early_feed';
 
     public const string DEADLINE_HEADER = 'X-Register-Cache-Deadline';
 
     public const int PUBLIC_HTML_LIFETIME = 7 * 86_400;
 
+    public const int MAX_DEPENDENCIES = 16;
+
     private const int FORMAT = 2;
 
     private const int MAX_BYTES = 4_194_304;
 
     private const int MAX_AGE = 86_400;
+
+    private const int MISSING_ASSET_TTL = 3600;
 
     private const int STALE_IF_ERROR_SECONDS = 300;
 
@@ -122,7 +128,7 @@ final class EarlyPageCache
             return;
         }
 
-        $location = ['directory' => $directory, 'enabled' => !$this->disabled && !$this->unavailable,
+        $location = ['directory' => $directory, 'enabled' => $this->isEnabled(),
             'stamp' => $expectedSourceStamp, 'forwarding_ignored' => $this->ignoreForwardingHeaders, 'public_cookies' => $this->publicCookies,
             'base_path' => $this->basePath];
         $path = self::locationPath($this->applicationRoot);
@@ -168,12 +174,74 @@ final class EarlyPageCache
         return self::requestBypassReason($server, $ignoreForwardingHeaders, $publicCookies) === null;
     }
 
+    public function isEnabled(): bool
+    {
+        return !$this->disabled && !$this->unavailable;
+    }
+
     /** @param array<string,mixed> $server */
     public function canStore(array $server): bool
     {
-        return !$this->disabled && !$this->unavailable && ($server['REQUEST_METHOD'] ?? '') === 'GET'
+        return $this->isEnabled() && ($server['REQUEST_METHOD'] ?? '') === 'GET'
             && self::accepts($server, $this->ignoreForwardingHeaders, $this->publicCookies)
             && !is_file($this->applicationRoot . '/.register-maintenance.json');
+    }
+
+    /** A suffix is only a hint. Pages, redirects and virtual assets may have the same suffix. */
+    public static function isAssetUri(string $uri): bool
+    {
+        return strlen($uri) <= 2048 && str_contains($uri, '.') && preg_match(
+            '~^/(?:[a-z0-9_-][a-z0-9._-]*/)*[a-z0-9_-][a-z0-9._-]*\.(?:m?js|css|map|woff2?|ttf|svg|ico|png|jpe?g|gif|webp|avif)(?:\?(?:[0-9]{1,16}|v=[0-9a-f]{1,64}))?$~iD',
+            $uri,
+        ) === 1;
+    }
+
+    /**
+     * Only the ordinary, anonymous content resolver can establish an absence.
+     * Keep 4096 small, direct-mapped slots separate from real pages. The full
+     * key prevents a collision, a new release or a publication from hiding a URL.
+     *
+     * @param array<string,mixed> $server
+     */
+    public function rememberMissingAsset(array $server, ?int $now = null): void
+    {
+        if (($server['REQUEST_METHOD'] ?? '') !== 'GET') {
+            return;
+        }
+
+        try {
+            $key = $this->missingAssetKey($server);
+            if ($key !== null) {
+                $this->write($this->missingAssetPath($key), ['key' => $key, 'expires' => ($now ?? time()) + self::MISSING_ASSET_TTL]);
+            }
+        } catch (\Throwable) {
+            // A failed cache write cannot change the original response.
+        }
+    }
+
+    private function missingAssetPath(string $key): string
+    {
+        return $this->directory . '/missing/' . substr($key, 0, 3) . '.json';
+    }
+
+    /** @param array<string,mixed> $server */
+    private function missingAssetKey(array $server): ?string
+    {
+        $uri = $server['REQUEST_URI'] ?? '';
+        if (!is_string($uri) || !self::isAssetUri($uri) || !$this->isEnabled() || $this->generation === null) {
+            return null;
+        }
+
+        $path = explode('?', $uri, 2)[0];
+        if (!self::accepts(['REQUEST_URI' => $path] + $server, $this->ignoreForwardingHeaders)
+            || !str_starts_with($path, $this->basePath . '/')
+            || file_exists($this->applicationRoot . substr($path, strlen($this->basePath)))
+            || is_file($this->applicationRoot . '/.register-maintenance.json')
+            || $this->generation !== $this->epoch()) {
+            return null;
+        }
+
+        return hash('sha256', $this->generation . $this->fingerprint() . $this->requestKey($server));
     }
 
     /**
@@ -238,12 +306,32 @@ final class EarlyPageCache
      */
     public function lookup(array $server, ?int $now = null, ?\Closure $transformBody = null, bool $databaseUnavailable = false): ?array
     {
-        if ($this->disabled || $this->unavailable || !self::accepts($server, $this->ignoreForwardingHeaders, $this->publicCookies) || is_file($this->applicationRoot . '/.register-maintenance.json')) {
-            return null;
-        }
-
         try {
             $now ??= time();
+            $missingKey = $databaseUnavailable ? null : $this->missingAssetKey($server);
+            if ($missingKey !== null) {
+                $missing = $this->read($this->missingAssetPath($missingKey));
+                $expires = $missing['expires'] ?? null;
+                if (($missing['key'] ?? null) === $missingKey && is_int($expires) && $expires > $now) {
+                    return [
+                        'status' => 404,
+                        'headers' => [
+                            'content-type' => ['text/plain; charset=UTF-8'],
+                            'cache-control' => ['no-store'],
+                            'x-content-type-options' => ['nosniff'],
+                            'x-register-early-cache' => ['hit'],
+                        ],
+                        'body' => '404 Not Found',
+                        'content_id' => null,
+                        'feed_channel' => null,
+                    ];
+                }
+            }
+
+            if (!$this->isEnabled() || !self::accepts($server, $this->ignoreForwardingHeaders, $this->publicCookies) || is_file($this->applicationRoot . '/.register-maintenance.json')) {
+                return null;
+            }
+
             $entry = $this->read($this->path($server));
             if ($entry === null || ($entry['format'] ?? null) !== self::FORMAT
                 || ($entry['generation'] ?? null) !== $this->epoch()
@@ -744,9 +832,9 @@ final class EarlyPageCache
         return $this->directory . '/dependencies/' . hash('sha256', $key) . '.json';
     }
 
-    private function dependenciesMatch(mixed $dependencies): bool
+    public function dependenciesMatch(mixed $dependencies): bool
     {
-        if (!is_array($dependencies) || count($dependencies) > 16) {
+        if (!is_array($dependencies) || count($dependencies) > self::MAX_DEPENDENCIES) {
             return false;
         }
 
@@ -902,12 +990,18 @@ final class EarlyPageCache
     /** @param array<string, mixed> $server */
     private function path(array $server): string
     {
+        $key = $this->requestKey($server);
+        return $this->directory . '/' . substr($key, 0, 2) . '/' . $key . '.json';
+    }
+
+    /** @param array<string, mixed> $server */
+    private function requestKey(array $server): string
+    {
         // Match the normal request parser: X-HTTPS is not a trusted transport signal.
         $https = (string)($server['HTTPS'] ?? '');
         $secure = $https !== '' && $https !== '0' && strtolower($https) !== 'off';
-        $key = hash('sha256', implode("\0", [strtolower((string)$server['HTTP_HOST']), $secure ? 'https' : 'http',
+        return hash('sha256', implode("\0", [strtolower((string)$server['HTTP_HOST']), $secure ? 'https' : 'http',
             (string)$server['REQUEST_URI'], (string)($server['REGISTER_EARLY_VARIANT'] ?? 'reader')]));
-        return $this->directory . '/' . substr($key, 0, 2) . '/' . $key . '.json';
     }
 
     /** @param array<string, mixed> $entry */

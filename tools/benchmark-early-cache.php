@@ -11,6 +11,9 @@ use Register\Core\Pdo\PDO;
 use Register\Model\Installer;
 use Register\Module\BaseModuleInstaller;
 use Register\Module\BaseModuleRegistry;
+use Register\Module\Reactions\ReactionAggregate;
+use Register\Module\Reactions\ReactionAggregateRepository;
+use Register\Module\Reactions\ReactionAggregateTargetType;
 use Register\Schema\SchemaManager;
 use Register\Schema\SchemaMigrator;
 use Symfony\Component\Filesystem\Filesystem;
@@ -358,6 +361,28 @@ try {
         && str_contains($refreshed['body'], 'data-view-content="post:' . $ids[2] . '"')
         && str_contains($refreshed['body'], 'aria-hidden="true">' . $currentCount . '</span>');
     $appPdo = $app->container->get(\PDO::class);
+    // A filename alone cannot distinguish a missing file from a published URL.
+    $missing = '/archive-assets/example.js?12345';
+    $send($missing, $readerHeaders, 404);
+    $again = $send($missing, $readerHeaders, 404);
+    $checks['missing_asset_skips_engine'] = ($again['headers']['x-register-early-cache'] ?? '') === 'hit'
+        && $again['body'] === '404 Not Found';
+    $private = $send($missing, [...$readerHeaders, 'Cookie: session=private'], 404);
+    $checks['missing_asset_respects_session'] = ($private['headers']['x-register-early-cache'] ?? '') !== 'hit';
+
+    $aggregates = $app->container->get(ReactionAggregateRepository::class);
+    $aggregates->store(new ReactionAggregate(
+        ReactionAggregateTargetType::POST, $ids[1], 'fixture', 'first', 'love', '❤️', 7, time(),
+    ));
+    $changed = $send('/benchmark-1', $readerHeaders);
+    $unrelated = $send('/benchmark-2', $readerHeaders);
+    $checks['reaction_updates_its_own_page'] = str_contains($changed['body'], 'data-reaction="love" data-count="7"')
+        && ($changed['headers']['x-register-early-cache'] ?? '') !== 'hit';
+    $checks['reaction_keeps_other_pages_hot'] = ($unrelated['headers']['x-register-early-cache'] ?? '') === 'hit';
+    $aggregates->remove(ReactionAggregateTargetType::POST, $ids[1], 'fixture', 'first');
+    $removed = $send('/benchmark-1', $readerHeaders);
+    $checks['removed_reaction_updates_its_own_page'] = str_contains($removed['body'], 'data-reaction="love" data-count="0"');
+
     $appPdo->beginTransaction();
     $appPdo->exec("UPDATE content SET body='<p>Updated benchmark article</p>' WHERE id=" . $ids[1]);
     $app->container->get(\Register\Content\ContentChangeDispatcher::class)->dispatch(\Register\Content\ContentId::post($ids[1]));
@@ -372,6 +397,23 @@ try {
     $hidden = $send('/benchmark-1', ['User-Agent: Mozilla/5.0 benchmark reader'], 404);
     $checks['unpublishing_removes_public_snapshot'] = !str_contains($hidden['body'], 'Updated benchmark article')
         && ($hidden['headers']['x-register-early-cache'] ?? '') !== 'hit';
+
+    $send('/previously-missing.js', $readerHeaders, 404);
+    $beforePublishing = $send('/previously-missing.js', $readerHeaders, 404);
+    $appPdo->beginTransaction();
+    $appPdo->exec("UPDATE content SET slug='previously-missing.js' WHERE id=" . $ids[3]);
+    $appPdo->exec("UPDATE content SET slug='future.css', published_at=" . (time() + 600) . ' WHERE id=' . $ids[4]);
+    $dispatcher = $app->container->get(\Register\Content\ContentChangeDispatcher::class);
+    $dispatcher->dispatch(\Register\Content\ContentId::post($ids[3]));
+    $dispatcher->dispatch(\Register\Content\ContentId::post($ids[4]));
+    $appPdo->commit();
+    $published = $send('/previously-missing.js', $readerHeaders);
+    $checks['publication_retires_missing_asset'] = ($beforePublishing['headers']['x-register-early-cache'] ?? '') === 'hit'
+        && str_contains($published['body'], 'Benchmark page 3');
+    $send('/future.css', $readerHeaders, 404);
+    $future = $send('/future.css', $readerHeaders, 404);
+    $checks['future_post_is_not_a_missing_asset'] = ($future['headers']['x-register-early-cache'] ?? '') !== 'hit';
+
     foreach ($scenarios as &$scenario) {
         $scenario['cpu_reduction_percent'] = 100.0 * (1.0 - $scenario['early']['cpu_ms_total'] / $scenario['engine']['cpu_ms_total']);
         if ($scenario['early']['early_hits'] !== $requests || $scenario['early']['engine_loaded'] !== 0) {

@@ -54,12 +54,17 @@ $registerEarlyBootstrap = static function (): ?array {
 
         require_once __DIR__ . '/src/Http/Cache/PublicPageCacheRequest.php';
         $server = $auth?->cacheServer($_SERVER) ?? PublicPageCacheRequest::fromUri($uri)?->cacheServer($_SERVER) ?? $_SERVER;
-        if (!EarlyPageCache::accepts($server, $location['forwarding_ignored'], $location['public_cookies'])) {
+        // A versioned asset can match a confirmed 404. Its complete URI remains the key.
+        $probe = str_contains($uri, '?') && EarlyPageCache::isAssetUri($uri)
+            ? ['REQUEST_URI' => $publicServer['REQUEST_URI']] + $server : $server;
+        if (!EarlyPageCache::accepts($probe, $location['forwarding_ignored'], $location['public_cookies'])) {
             return null;
         }
 
         $cacheDirectory = $location['directory'];
-        $cache = new EarlyPageCache($cacheDirectory, $root, sourceStamp: $sourceStamp, ignoreForwardingHeaders: $location['forwarding_ignored'], publicCookies: $location['public_cookies']);
+        $cache = new EarlyPageCache($cacheDirectory, $root, sourceStamp: $sourceStamp,
+            ignoreForwardingHeaders: $location['forwarding_ignored'], publicCookies: $location['public_cookies'],
+            basePath: $location['base_path']);
         /** @param array{content_id:?string,feed_channel:?string} $hit */
         $record = static function (array $hit) use ($root, $cacheDirectory, $cache): bool {
             if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && $hit['feed_channel'] !== null && $_SERVER['REGISTER_EARLY_VARIANT'] !== 'crawler'
